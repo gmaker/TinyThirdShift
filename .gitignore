@@ -1,0 +1,9 @@
+# local editor/agent settings
+.claude/
+
+# Blender working files: the scenes are rebuilt by art/build_*.py
+*.blend
+*.blend1
+
+# small preview renders (the x3 ones are used in the README)
+art/*_320.png

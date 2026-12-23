@@ -1,0 +1,252 @@
+import { Scene }    from './Scene.js';
+import { Scene3D }  from '../gfx/Scene3D.js';
+import { FontRu }   from '../gfx/FontRu.js';
+import { W, H }     from '../gfx/Renderer.js';
+import { mat4, quat, lerp3 } from '../math/m4.js';
+import { easeInOut } from '../game/Tween.js';
+import { Save }     from '../game/Save.js';
+import { PERKS, perkPrice } from '../game/Rules.js';
+import { t, LANGS, getLang, setLang } from '../i18n/I18n.js';
+
+const FLAKES   = 420;
+const WALK_SEC = 3.6;
+/** Standing in front of the institute door, looking straight at it (glTF space: -Z is into the yard). */
+const DOOR_POS = [0, 1.6, -13.4];
+const DOOR_ROT = [0, 0, 0, 1];
+
+/** The panel the personnel office and the settings are drawn on. */
+const PANEL = { x: 18, y: 30, w: 284, h: 196 };
+const ROW_Y = 52, ROW_H = 15;
+
+const TITLE = [255, 214, 150], AMBER = [255, 190, 90], LIGHT = [225, 228, 240], DIM = [120, 124, 136];
+const GREEN = [150, 240, 170], RED = [255, 120, 100];
+
+/**
+ * The main menu, set in the winter yard: Play walks you to the door; Perks is the personnel office, where
+ * seniority buys what stays between runs; Settings holds the language and the sound.
+ * A finished run comes back here straight into the personnel office.
+ */
+export class YardScene extends Scene {
+  #ctx;
+  /** @type {Scene3D} */ #s3;
+  #cam; #cam0;
+  #time = 0;
+  #walk = -1;          // seconds into the walk, -1 = still standing
+  #flakes = [];
+
+  /** @type {'main'|'perks'|'settings'} */ #screen;
+  /** @type {import('../game/Save.js').SaveData} */ #save;
+  #note = ''; #noteT = 0;
+  #resetArmed = false;
+
+  /** @param {'main'|'perks'|'settings'} [screen]  which menu screen to open on */
+  constructor(ctx, screen = 'main') {
+    super();
+    this.#ctx = ctx;
+    this.#screen = screen;
+  }
+
+  init() {
+    const s3 = this.#s3 = new Scene3D(this.#ctx.renderer, this.#ctx.assets.yard, {
+      dynamic: n => /^(swing_pivot_|fir_garland|roof_letter_)/.test(n),
+    });
+    s3.ambient = [0.016, 0.024, 0.055];
+    s3.fog     = [0.010, 0.016, 0.040, 0.011];
+    this.#cam0 = s3.camera('Camera');
+    this.#cam  = { ...this.#cam0 };
+    this.#time = 0;
+    this.#walk = -1;
+    this.#save = Save.load();
+    if (this.#ctx.debug.seniority) this.#save.seniority = this.#ctx.debug.seniority;
+    this.#flakes = Array.from({ length: FLAKES }, () => ({
+      x: -14 + Math.random() * 28, y: Math.random() * 10, z: -14 + Math.random() * 22,
+      v: 0.6 + Math.random() * 0.8, ph: Math.random() * 6.28,
+    }));
+    this.#ctx.pointer.consumeClick();
+    this.#ctx.pointer.consumeKey();
+  }
+
+  update(dt) {
+    this.#time += dt;
+    this.#noteT = Math.max(0, this.#noteT - dt);
+    const s3 = this.#s3, time = this.#time, ptr = this.#ctx.pointer;
+
+    for (const f of this.#flakes) {
+      f.y -= f.v * dt;
+      f.x += Math.sin(time * 0.7 + f.ph) * 0.15 * dt;
+      if (f.y < 0) { f.y = 10; f.x = this.#cam.pos[0] - 14 + Math.random() * 28; }
+    }
+
+    // one seat sways in the wind; the garland blinks; the dead letter sometimes catches
+    s3.node('swing_pivot_1').r = quat.fromAxisAngle([1, 0, 0], 0.22 * Math.sin(time * 1.3));
+    s3.node('fir_garland').tint = [1, 1, 1, 0.55 + 0.45 * Math.sin(time * 2.2)];
+    const dead = s3.node('roof_letter_2');
+    dead.override = (Math.sin(time * 0.9) > 0.985 || Math.sin(time * 13) * Math.sin(time * 0.31) > 0.93) ? s3.materials.neon : null;
+
+    const clicks = ptr.takeClicks(), key = ptr.consumeKey();
+    if (this.#walk < 0) {
+      for (const c of clicks) {
+        const it = this.#items().find(i => i.act && inside(i, c.x, c.y));
+        if (!it) continue;
+        this.#ctx.sfx?.[it.kind === 'perk' ? 'buy' : 'tick']();
+        it.act();
+      }
+      if (key && this.#screen === 'main' && this.#walk < 0) this.#walk = 0;
+    } else {
+      this.#walk += dt;
+      const k = easeInOut(Math.min(1, this.#walk / WALK_SEC));
+      const p = lerp3(this.#cam0.pos, DOOR_POS, k);
+      p[0] = this.#cam0.pos[0] * (1 - Math.min(1, k * 2.2));       // step onto the path first
+      p[1] += Math.sin(this.#walk * 9) * 0.035 * (1 - k);          // footsteps
+      this.#cam.pos = p;
+      this.#cam.rot = quat.slerp(this.#cam0.rot, DOOR_ROT, Math.min(1, k * 1.6));
+      if (this.#walk >= WALK_SEC) this.#ctx.goto('room');
+    }
+  }
+
+  render(renderer) {
+    const s3 = this.#s3;
+    renderer.begin3D(0.010, 0.016, 0.040);
+    s3.draw(this.#cam);
+    renderer.end3D();
+
+    renderer.clear(0, 0, 0, 0);
+    for (const f of this.#flakes) {
+      const p = mat4.transformPoint(s3.viewProj, [f.x, f.y, f.z]);
+      if (p[3] <= 0.1 || Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1) continue;
+      const x = Math.floor((p[0] * 0.5 + 0.5) * W), y = Math.floor((1 - (p[1] * 0.5 + 0.5)) * H);
+      const a = p[3] < 5 ? 255 : p[3] < 12 ? 200 : 130;
+      renderer.setPixel(x, y, 235, 240, 255, a);
+      if (p[3] < 3.5) { renderer.setPixel(x + 1, y, 235, 240, 255, a); renderer.setPixel(x, y + 1, 235, 240, 255, a); }
+    }
+
+    if (this.#walk >= 0) {
+      const fade = Math.max(0, (this.#walk - (WALK_SEC - 0.9)) / 0.9);
+      if (fade > 0) renderer.fillRect(0, 0, W, H, 0, 0, 0, Math.min(255, Math.round(fade * 255)));
+      return;
+    }
+    this.#drawMenu(renderer);
+  }
+
+  // ── Menu ─────────────────────────────────────────────────────────────────
+
+  #open(screen) {
+    this.#screen = screen;
+    this.#resetArmed = false;
+    this.#noteT = 0;
+  }
+
+  /** Everything clickable on the current screen: buttons, and on the perks screen one row per perk. */
+  #items() {
+    const s = this.#save, items = [];
+    const button = (text, y, act, w = 124, danger = false) =>
+      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: 15, text, act, danger });
+
+    if (this.#screen === 'main') {
+      button(t('menu.play'), 150, () => { this.#walk = 0; });
+      button(t('menu.perks'), 170, () => this.#open('perks'));
+      button(t('menu.settings'), 190, () => this.#open('settings'));
+    } else if (this.#screen === 'perks') {
+      PERKS.forEach((perk, i) => {
+        const level = s.perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, s.perks);
+        const poor = s.seniority < price, desc = t(`perk.${perk.id}.desc`);
+        items.push({
+          kind: 'perk', x: PANEL.x + 6, y: ROW_Y + i * ROW_H, w: PANEL.w - 12, h: ROW_H - 2, perk, level, maxed, price, poor,
+          hint: maxed ? t('perks.owned', desc) : poor ? t('perks.poor', desc, price) : t('perks.buy', desc, price),
+          act: maxed || poor ? null : () => this.#buy(perk, price),
+        });
+      });
+      button(t('menu.back'), 206, () => this.#open('main'));
+    } else {
+      const lang = LANGS.find(l => l.id === getLang()) ?? LANGS[0];
+      button(t('settings.lang', lang.name), 66, () => this.#nextLang(), 210);
+      button(t('settings.sound', t(s.sound ? 'settings.on' : 'settings.off')), 88, () => this.#toggleSound(), 210);
+      button(t(this.#resetArmed ? 'settings.resetSure' : 'settings.reset'), 130, () => this.#reset(), 230, true);
+      button(t('menu.back'), 206, () => this.#open('main'));
+    }
+    return items;
+  }
+
+  #buy(perk, price) {
+    const s = this.#save;
+    s.seniority -= price;
+    s.perks[perk.id] = (s.perks[perk.id] ?? 0) + 1;
+    Save.store(s);
+    this.#ctx.voice?.say(t('perk.' + perk.id), 'clerk');
+  }
+
+  #nextLang() {
+    const i = LANGS.findIndex(l => l.id === getLang());
+    const next = LANGS[(i + 1) % LANGS.length].id;
+    setLang(next);
+    this.#save.lang = next;
+    Save.store(this.#save);
+  }
+
+  #toggleSound() {
+    const s = this.#save;
+    s.sound = !s.sound;
+    Save.store(s);
+    if (this.#ctx.voice) this.#ctx.voice.enabled = s.sound;
+    if (s.sound) this.#ctx.voice?.say(t('settings.sound', t('settings.on')), 'clerk');
+  }
+
+  /** Wiping the progress takes two clicks. */
+  #reset() {
+    if (!this.#resetArmed) { this.#resetArmed = true; return; }
+    this.#save = Save.reset();
+    this.#resetArmed = false;
+    this.#note  = t('settings.resetDone');
+    this.#noteT = 2.5;
+  }
+
+  #drawMenu(renderer) {
+    const s = this.#save, ptr = this.#ctx.pointer, items = this.#items();
+    const hover = ptr.inside ? items.find(it => inside(it, ptr.x, ptr.y)) : null;
+    const centred = (text, y, color, scale = 1) =>
+      FontRu.drawText(renderer, text, Math.round((W - FontRu.measure(text, scale)) / 2), y, ...color, scale);
+
+    if (this.#screen === 'main') {
+      const title = t('title'), x = Math.round((W - FontRu.measure(title, 2)) / 2);
+      FontRu.drawText(renderer, title, x + 1, 13, 0, 0, 0, 2);
+      FontRu.drawText(renderer, title, x, 12, ...TITLE, 2);
+      FontRu.plate(renderer, t('menu.info', s.quarter, s.seniority), W / 2, 34, ...LIGHT);
+    } else {
+      renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 6, 8, 14, 225);
+      renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, 16, 30, 22, 10, 255);
+      FontRu.drawText(renderer, t(this.#screen === 'perks' ? 'perks.title' : 'settings.title'), PANEL.x + 8, PANEL.y + 5, ...AMBER);
+    }
+
+    if (this.#screen === 'perks') {
+      const purse = t('perks.seniority', s.seniority);
+      FontRu.drawText(renderer, purse, PANEL.x + PANEL.w - 8 - FontRu.measure(purse), PANEL.y + 5, ...TITLE);
+      centred(hover?.hint ?? t('perks.about'), 180, hover?.hint ? LIGHT : DIM);
+    }
+    if (this.#screen === 'settings' && this.#noteT > 0) centred(this.#note, 156, GREEN);
+
+    for (const it of items) {
+      const hot = it === hover && it.act;
+      if (it.kind === 'button') {
+        const idle = this.#screen === 'main' ? [0, 0, 0, 185] : [30, 33, 44, 240];   // on the dark panel a black button would vanish
+        renderer.fillRect(it.x, it.y, it.w, it.h, ...(hot ? [70, 50, 20, 235] : idle));
+        const color = it.danger ? RED : hot ? TITLE : LIGHT;
+        FontRu.drawText(renderer, it.text, Math.round(it.x + (it.w - FontRu.measure(it.text)) / 2), it.y + 4, ...color);
+        continue;
+      }
+      // a perk row: name, a pip per level, and the price of the next one
+      if (it === hover) renderer.fillRect(it.x, it.y, it.w, it.h, ...(it.act ? [70, 50, 20, 235] : [28, 30, 38, 235]));
+      const color = it.maxed ? GREEN : it.poor ? DIM : LIGHT;
+      FontRu.drawText(renderer, t('perk.' + it.perk.id), it.x + 4, it.y + 3, ...color);
+      for (let k = 0; k < it.perk.max; k++) {
+        const px = it.x + 150 + k * 9, on = k < it.level;
+        renderer.fillRect(px, it.y + 3, 7, 7, ...(on ? [150, 240, 170, 255] : [50, 54, 64, 255]));
+      }
+      const price = it.maxed ? t('perks.max') : String(it.price);
+      FontRu.drawText(renderer, price, it.x + it.w - 6 - FontRu.measure(price), it.y + 3, ...(it.maxed ? GREEN : it.poor ? DIM : AMBER));
+    }
+  }
+}
+
+function inside(it, x, y) {
+  return x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h;
+}
