@@ -265,6 +265,11 @@ export class RoomScene extends Scene {
     FontRu.drawText(renderer, this.#status(), 3, 2, ...GREY);
 
     if (this.#atConsole) {
+      // whose column is whose on the two boards: hers on the left, yours on the right
+      for (const [key, node, color] of [['label.foe', 'tablo_norm_window', RED], ['label.you', 'tablo_out_window', GREEN]]) {
+        const [x, y] = this.#project(this.#above(node));
+        FontRu.plate(renderer, t(key), x, y - 8, ...color);
+      }
       this.#drawBadges(renderer);
       for (const p of this.#pops) {
         const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);

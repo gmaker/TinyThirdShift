@@ -53,7 +53,7 @@ export const en = {
 
   // the room: status line and labels
   'status.quarter': 'Q{0}', 'status.shift': 'SHIFT {0}/{1}', 'status.discards': 'DISCARDS {0}', 'status.talons': 'COUPONS {0}',
-  'label.foe': 'MACHINE', 'label.you': 'YOU',
+  'label.foe': 'CPU', 'label.you': 'YOU',
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
 
   // the room: lines

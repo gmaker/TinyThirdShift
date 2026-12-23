@@ -4,7 +4,7 @@
 //  3. the supply cabinet: goods stand upright facing the camera; the fanned deck faces you and fits the frame
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { quat } from '../src/math/m4.js';
+import { mat4, quat } from '../src/math/m4.js';
 import { ru } from '../src/i18n/ru.js';
 import { en } from '../src/i18n/en.js';
 import { MODS, PERKS, TYPES } from '../src/game/Rules.js';
@@ -82,6 +82,33 @@ for (const n of [9, 16, 18, 24, 28, 32]) {
   ok(halfW / (DIST * tanH) < 0.98, `fan of ${n} is wider than the frame`);
   ok(px(top) < 120 - 24 && px(bottom) > -(120 - 38), `fan of ${n} runs into the title or the buttons (${px(top).toFixed(0)} up, ${px(bottom).toFixed(0)} down)`);
   console.log(`fan of ${n}: ${cols}x${rows}, card ${(0.187 * scale / (DIST * tanH) * 160).toFixed(0)} px wide, from ${(120 - px(top)).toFixed(0)} to ${(120 - px(bottom)).toFixed(0)} px`);
+}
+
+// 4 ── the labels over the two boards: on screen, side by side, in both languages
+{
+  const parentOf = new Map();
+  gltf.nodes.forEach((n, i) => (n.children ?? []).forEach(c => parentOf.set(c, i)));
+  const world = name => {
+    let i = gltf.nodes.findIndex(n => n.name === name), m = mat4.create();
+    for (; i !== undefined; i = parentOf.get(i)) {
+      const n = gltf.nodes[i], local = mat4.fromTRS(mat4.create(), n.translation ?? [0, 0, 0], n.rotation ?? [0, 0, 0, 1], n.scale ?? [1, 1, 1]);
+      m = mat4.multiply(mat4.create(), local, m);
+    }
+    return [m[12], m[13], m[14]];
+  };
+  const desk = pose('Cam_console'), f = quat.rotate(desk.r, [0, 0, -1]), r = quat.rotate(desk.r, [1, 0, 0]), u = quat.rotate(desk.r, [0, 1, 0]);
+  const tv = Math.tan(gltf.cameras[nodes.get('Cam_console').camera].perspective.yfov / 2), th = tv * 4 / 3;
+  const px = name => {
+    const p = world(name), d = [p[0] - desk.t[0], p[1] + 0.06 - desk.t[1], p[2] - desk.t[2]], z = dot(d, f);
+    return [160 + dot(d, r) / (z * th) * 160, 120 - dot(d, u) / (z * tv) * 120 - 8];
+  };
+  const foe = px('tablo_norm_window'), you = px('tablo_out_window');
+  for (const [lang, dict] of [['ru', ru], ['en', en]]) {
+    const wf = dict['label.foe'].length * 6 + 5, wy = dict['label.you'].length * 6 + 5;
+    ok(you[0] - foe[0] >= (wf + wy) / 2 + 1, `${lang}: board labels overlap`);
+    ok(foe[0] - wf / 2 > 0 && you[0] + wy / 2 < 320 && foe[1] > 12 && you[1] > 12, `${lang}: board labels are off screen`);
+  }
+  console.log(`board labels: "${ru['label.foe']}" at ${foe.map(v => v.toFixed(0))} px, "${ru['label.you']}" at ${you.map(v => v.toFixed(0))} px`);
 }
 
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');
