@@ -1,7 +1,7 @@
 /** Logical backbuffer dimensions and integer upscale factor. */
 export const W     = 320;
 export const H     = 240;
-export const SCALE = 3; // canvas is always W*SCALE × H*SCALE physical pixels
+export const SCALE = 3; // the smallest size the canvas is shown at: W*SCALE × H*SCALE
 
 /**
  * Template renderer extended with a 3D pass.
@@ -69,8 +69,19 @@ export class Renderer {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.#canvas  = canvas;
-    canvas.width  = W * SCALE;
-    canvas.height = H * SCALE;
+    // The canvas fills the window, keeping 4:3; the 320×240 picture is blown up to whatever that gives,
+    // nearest-neighbour, so it stays pixelated at any size.
+    const fit = () => {
+      const k = Math.min(window.innerWidth / W, window.innerHeight / H);
+      const cssW = Math.max(W, Math.floor(W * k)), cssH = Math.max(H, Math.floor(H * k));
+      const dpr = window.devicePixelRatio || 1;
+      canvas.style.width  = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+      canvas.width  = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    };
+    fit();
+    window.addEventListener('resize', fit);
 
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
     if (!gl) throw new Error('WebGL2 not available');
@@ -175,7 +186,7 @@ export class Renderer {
     this.#drawCallsThisFrame = 0;
 
     const gl = this.#gl;
-    gl.viewport(0, 0, W * SCALE, H * SCALE);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.useProgram(this.#prog);
     gl.uniform1i(this.#uTex, 0);
     gl.activeTexture(gl.TEXTURE0);
