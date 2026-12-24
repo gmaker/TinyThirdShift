@@ -11,7 +11,13 @@
  *   perks   — bought with seniority in the personnel office, last forever (see Save.js)
  */
 
-/** @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'} CardType */
+/**
+ * Ten kinds of card. Seven stand on their own; three only make sense next to others:
+ *   copy — carbon paper: repeats the card played before it, no stronger than its own number
+ *   ram  — strikes for its number plus all the shield you put up this turn
+ *   amp  — overclock: every strike of yours is that much stronger until the shift ends
+ * @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'|'copy'|'ram'|'amp'} CardType
+ */
 /**
  * `v` is what the card is worth; `plus` is the part of it added on top of the printed number (the machine's
  * traits do that), so a card with v 6 and plus 2 is printed as 4 and shown as 4 +2.
@@ -27,6 +33,9 @@ export const TYPES = {
   pierce:  { color: [0.22, 0.07, 0.42] },
   counter: { color: [0.75, 0.22, 0.02] },
   drain:   { color: [0.45, 0.02, 0.22] },
+  copy:    { color: [0.02, 0.36, 0.40] },
+  ram:     { color: [0.33, 0.17, 0.05] },
+  amp:     { color: [0.80, 0.12, 0.45] },
 };
 
 export const HAND_SIZE       = 5;
@@ -142,46 +151,78 @@ export const MOD_BY_ID = Object.fromEntries(MODS.map(m => [m.id, m]));
 export function printed(card) { return card.v - (card.plus ?? 0); }
 
 /**
- * What each card is really worth when played in this order: boosts from the cards before it and from
- * modules are counted in. A boost card's own entry is how much it hands on.
+ * A set of cards read in play order: what kind each one acts as, what it is really worth, and how far
+ * the overclock has got by the end.
+ *
+ * Carbon paper takes the kind of the card before it and that card's printed number, capped by its own;
+ * played first it copies nothing and is worth nothing. An overclock card is never boosted — it raises
+ * `power` by exactly its number, and strikes after it (this turn and every later one) get that much.
+ * A ram adds the whole turn's shield, wherever the shields stand in the order.
  * @param {Card[]} cards
  * @param {string[]} [mods]
- * @returns {number[]}
+ * @param {number} [power]  overclock gathered in the turns before
+ * @returns {{ kinds: (CardType|null)[], worth: number[], power: number }}
  */
-export function effective(cards, mods = []) {
+export function reading(cards, mods = [], power = 0) {
   const has = id => mods.includes(id);
+  const kinds = [], base = [];
+  cards.forEach((c, i) => {
+    if (c.t !== 'copy') { kinds.push(c.t); base.push(c.v); return; }
+    const k = i ? kinds[i - 1] : null;
+    kinds.push(k);
+    base.push(k ? Math.min(c.v, base[i - 1]) : 0);
+  });
   let bonus = 0;
-  return cards.map((c, i) => {
-    let v = c.v + (i === 0 && has('first') ? 2 : 0);
-    if (c.t === 'gear') { bonus += v; return v; }
+  const worth = cards.map((c, i) => {
+    const k = kinds[i];
+    if (!k) return 0;
+    if (k === 'amp') { power += base[i]; return base[i]; }
+    let v = base[i] + (i === 0 && has('first') ? 2 : 0);
+    if (k === 'gear') { bonus += v; return v; }
     v += bonus;
     if (!has('fuse')) bonus = 0;
-    if (c.t === 'atk' && has('boost'))    v += 1;
-    if (c.t === 'heal' && has('thermos')) v += 2;
+    if (k === 'atk')  v += power + (has('boost') ? 1 : 0);
+    if (k === 'heal' && has('thermos')) v += 2;
     return v;
   });
+  const shield = (has('ground') ? 1 : 0) + worth.reduce((a, v, i) => a + (kinds[i] === 'def' ? v : 0), 0);
+  kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield; });
+  return { kinds, worth, power };
 }
 
 /**
- * What a set of cards adds up to, in play order.
+ * What each card is really worth when played in this order: boosts from the cards before it, from modules
+ * and from the overclock are counted in. A boost card's own entry is how much it hands on.
  * @param {Card[]} cards
  * @param {string[]} [mods]
+ * @param {number} [power]
+ * @returns {number[]}
  */
-export function tally(cards, mods = []) {
+export function effective(cards, mods = [], power = 0) {
+  return reading(cards, mods, power).worth;
+}
+
+/**
+ * What a set of cards adds up to, in play order. `power` in the result is the overclock after these cards.
+ * @param {Card[]} cards
+ * @param {string[]} [mods]
+ * @param {number} [power]
+ */
+export function tally(cards, mods = [], power = 0) {
   const has = id => mods.includes(id);
+  const read = reading(cards, mods, power);
   const r = { atk: 0, pierce: 0, def: has('ground') ? 1 : 0, heal: has('kettle') ? 1 : 0, drain: 0, counter: 0,
-              extra: 0, mirror: has('mirror') };
-  const worth = effective(cards, mods);
-  cards.forEach((c, i) => {
-    const v = worth[i];
-    if (c.t === 'atk')     r.atk     += v;
-    if (c.t === 'drain')   { r.atk += v; r.drain += v; }
-    if (c.t === 'pierce')  r.pierce  += v;
-    if (c.t === 'def')     r.def     += v;
-    if (c.t === 'heal')    r.heal    += v;
-    if (c.t === 'counter') r.counter += v;
+              extra: 0, mirror: has('mirror'), power: read.power };
+  read.kinds.forEach((k, i) => {
+    const v = read.worth[i];
+    if (k === 'atk' || k === 'ram') r.atk += v;
+    if (k === 'drain')   { r.atk += v; r.drain += v; }
+    if (k === 'pierce')  r.pierce  += v;
+    if (k === 'def')     r.def     += v;
+    if (k === 'heal')    r.heal    += v;
+    if (k === 'counter') r.counter += v;
   });
-  if (has('combo') && cards.length >= 3 && cards.every(c => c.t === cards[0].t)) r.extra = 5;
+  if (has('combo') && cards.length >= 3 && read.kinds[0] && read.kinds.every(k => k === read.kinds[0])) r.extra = 5;
   return r;
 }
 
@@ -230,11 +271,11 @@ export function startTalons(perks)            { return 2 * lvl(perks, 'blat'); }
 /** Coupons for a won duel: more if you kept your nerves. */
 export function talonsFor(hpLeft, mods = []) { return 3 + Math.floor(hpLeft / 5) + (mods.includes('bonus') ? 2 : 0); }
 
-/** The 16 cards every run starts with; each level of «ОПЫТ» adds 2 to the two weakest. @returns {Card[]} */
+/** The 16 cards every run starts with, a carbon paper and a ram among them; each level of «ОПЫТ» adds 2 to the two weakest. @returns {Card[]} */
 export function starterDeck(perks) {
   const of = (t, values) => values.map(v => ({ t, v }));
-  const deck = [...of('atk', [2, 3, 3, 4, 4, 5]), ...of('def', [2, 3, 3, 4, 5]), ...of('heal', [3, 4]),
-                ...of('gear', [2, 3]), ...of('pierce', [3])];
+  const deck = [...of('atk', [2, 3, 3, 4, 5]), ...of('def', [2, 3, 4, 5]), ...of('heal', [3, 4]),
+                ...of('gear', [2, 3]), ...of('pierce', [3]), ...of('copy', [3]), ...of('ram', [2])];
   for (let k = 0; k < lvl(perks, 'skill'); k++) {
     for (const c of [...deck].sort((a, b) => a.v - b.v).slice(0, 2)) c.v += 2;
   }
@@ -254,19 +295,22 @@ export function shuffle(arr, rnd = Math.random) {
   return arr;
 }
 
-const cardPrice = c => (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0);
+/** A card's price goes by its number; the kinds whose number is small by nature are priced apart. */
+const cardPrice = c => c.t === 'amp' ? 2 + c.v : c.t === 'ram' ? 3
+                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0);
+const SHOP_VALUES = { pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2] };
 
 /**
  * Three things on the supply manager's shelf: two strong cards and, if any is left, one module.
  * @returns {({ kind: 'card', card: Card, price: number } | { kind: 'mod', mod: object, price: number })[]}
  */
 export function shopOffers(ownedMods, perks, rnd = Math.random) {
-  const pool = { atk: 4, def: 3, heal: 2, gear: 2, pierce: 2 };
+  const pool = { atk: 4, def: 3, heal: 2, gear: 2, pierce: 2, copy: 2, ram: 2, amp: 1 };
   if (lvl(perks, 'counter')) pool.counter = 2;
   if (lvl(perks, 'drain'))   pool.drain   = 2;
   const card = () => {
     const t = weighted(pool, rnd);
-    const c = { t, v: t === 'pierce' ? randInt(3, 6, rnd) : t === 'counter' ? randInt(6, 9, rnd) : randInt(5, 8, rnd) };
+    const c = { t, v: randInt(...(SHOP_VALUES[t] ?? [5, 8]), rnd) };
     return { kind: 'card', card: c, price: cardPrice(c) };
   };
   const offers = [card(), card()];
@@ -278,9 +322,10 @@ export function shopOffers(ownedMods, perks, rnd = Math.random) {
 /** What swapping the goods costs: one coupon, and one more for every swap already made in this visit. */
 export function rerollPrice(done) { return 1 + done; }
 
-/** The weakest card of a deck — what a bot writes off (you pick yours by hand). */
+/** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams and overclocks are small by nature and stay. */
 export function weakest(deck) {
-  return deck.reduce((a, c) => (c.v < a.v ? c : a), deck[0]);
+  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp');
+  return (plain.length ? plain : deck).reduce((a, c) => (c.v < a.v ? c : a));
 }
 
 // ── Between runs ─────────────────────────────────────────────────────────────

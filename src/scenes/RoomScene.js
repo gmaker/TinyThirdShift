@@ -10,12 +10,12 @@ import { Save }        from '../game/Save.js';
 import { t }           from '../i18n/I18n.js';
 import {
   HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID,
-  makeEnemies, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, resolve, settle, effective, printed,
+  makeEnemies, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, resolve, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
 
 /** Nodes that move, blink or change material at runtime (everything else is baked into one mesh). */
-const DYNAMIC = /^(machine$|hand_card_|reader_card$|deck_top$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$)/;
+const DYNAMIC = /^(machine$|hand_card_|reader_card$|deck_top$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_)/;
 
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgecd', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd', '-': 'g' };
 
@@ -70,7 +70,7 @@ const PERSONAS = {
 const SHELF_CARD = 1.5;
 /** The deck fanned out for a write-off: how far from your eyes, how wide, and the order of kinds. */
 const PILE_DIST = 0.62, PILE_WIDTH = 0.96;
-const PILE_ORDER = ['atk', 'pierce', 'drain', 'counter', 'def', 'heal', 'gear'];
+const PILE_ORDER = ['atk', 'pierce', 'drain', 'ram', 'counter', 'amp', 'def', 'heal', 'gear', 'copy'];
 
 const AMBER = [255, 190, 90], GREY = [205, 210, 220], GREEN = [150, 240, 170], RED = [255, 110, 90];
 const BLUE = [130, 185, 255], YELLOW = [255, 235, 120];
@@ -119,6 +119,7 @@ export class RoomScene extends Scene {
   #foePose; #foeUp; #foeOut;
   #btnRest; #toggles = []; #slats = [];
   #eyes = []; #brows = []; #pupils = []; #wells = []; #mouth = [];
+  #miniEyes = [];           // the little machine over its column of the scoreboard looks the way the big one does
   #spin = 0; #tilt = 0; #lift = 0;
   #machine; #parts = []; #persona = PERSONAS.ledger;
   #stance = 'idle'; #at = { z: 0, lean: 0, y: 0 };
@@ -190,6 +191,7 @@ export class RoomScene extends Scene {
       this.#pupils.push({ node: pupil, s0: [...pupil.s] });
     }
     this.#mouth = s3.nodesWith('mouth_lamp_');
+    this.#miniEyes = s3.nodesWith('score_foe_eye_');
     // The whole box hangs on one node, so it can be moved and shaded as one thing.
     const machine = s3.node('machine');
     const within = n => { for (let p = n.parent; p; p = p.parent) if (p === machine) return true; return false; };
@@ -265,11 +267,6 @@ export class RoomScene extends Scene {
     FontRu.drawText(renderer, this.#status(), 3, 2, ...GREY);
 
     if (this.#atConsole) {
-      // whose column is whose on the two boards: hers on the left, yours on the right
-      for (const [key, node, color] of [['label.foe', 'tablo_norm_window', RED], ['label.you', 'tablo_out_window', GREEN]]) {
-        const [x, y] = this.#project(this.#above(node));
-        FontRu.plate(renderer, t(key), x, y - 8, ...color);
-      }
       this.#drawBadges(renderer);
       for (const p of this.#pops) {
         const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);
@@ -319,6 +316,8 @@ export class RoomScene extends Scene {
       reprimands: 0, wins: 0, talons: startTalons(s.perks), mods: startMods(s.perks), deck: starterDeck(s.perks),
     };
     if (dbg.trait) for (const e of this.#run.enemies) e.trait = dbg.trait;
+    const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES).map(m => ({ t: m[1], v: Number(m[2]) }));
+    if (forced.length) this.#run.deck = [...forced, ...forced.map(c => ({ ...c }))];     // twice over, so the pile does not run dry
     this.#syncMods();
     this.#syncReprimands();
   }
@@ -329,6 +328,7 @@ export class RoomScene extends Scene {
     this.#duel = {
       foe, foeMax, foeHp: foeMax, hpMax, hp: hpMax, discards: discardsPerShift(run.mods, perks),
       size: handSize(foe), turn: 0, draw: shuffle(run.deck.map(c => ({ ...c }))), used: [], move: [],
+      power: 0,               // overclock gathered in this shift: every strike of yours is that much stronger
     };
     this.#hand    = Array(HAND_SIZE).fill(null);
     this.#program = [];
@@ -439,7 +439,7 @@ export class RoomScene extends Scene {
   #calc(cards, all) {
     const d = this.#duel;
     const theirs = d.move.map(m => m.card).filter(c => all || !c.hidden);
-    const you = tally(cards, this.#run.mods), foe = foeTally(theirs, d.foe), ex = resolve(you, foe);
+    const you = tally(cards, this.#run.mods, d.power), foe = foeTally(theirs, d.foe), ex = resolve(you, foe);
     return { you, foe, ex, foe0: d.foeHp, hp0: d.hp,
              foe1: settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
              blind: !all && d.move.some(m => m.card.hidden) };
@@ -504,6 +504,7 @@ export class RoomScene extends Scene {
       const foe0 = d.foeHp, hp0 = d.hp;
       d.foeHp = out.foe1;
       d.hp    = out.hp1;
+      d.power = out.you.power;
       if (d.foeHp !== foe0) this.#pop(signed(d.foeHp - foe0), this.#above('tablo_norm_window'), d.foeHp < foe0 ? RED : GREEN);
       if (d.hp !== hp0)     this.#pop(signed(d.hp - hp0), this.#above('tablo_out_window'), d.hp < hp0 ? RED : GREEN);
       if (d.foeHp < foe0) { this.#faceTmp = 'hurt'; this.#faceT = 0.9; }
@@ -862,7 +863,9 @@ export class RoomScene extends Scene {
 
     const blink = (name === 'calm' || name === 'angry') && time % 4.3 < 0.13;
     const flicker = thinking && Math.sin(time * 40) < 0;
-    for (const p of this.#pupils) p.node.override = blink || flicker ? m.lamp_off : m[mood.pupil];
+    const look = blink || flicker ? m.lamp_off : m[mood.pupil];
+    for (const p of this.#pupils) p.node.override = look;
+    for (const e of this.#miniEyes) e.override = look;
 
     const talking = this.#talkT > 0, tick = Math.floor(time * 13);
     this.#mouth.forEach((lamp, i) => {
@@ -946,20 +949,24 @@ export class RoomScene extends Scene {
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
     const b = this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
-    const mine = effective(prog.map(c => c.card), mods), always = mods.filter(id => id !== 'first');
+    const mine = reading(prog.map(c => c.card), mods, d.power), always = mods.filter(id => id !== 'first');
     prog.forEach((c, i) => {
-      if (c.card.t === 'counter' && !foeHits) return badge(c.node, HAND_SCALE, '=0', RED);
-      if (mine[i] !== c.card.v) badge(c.node, HAND_SCALE, signed(mine[i] - c.card.v));
+      const worth = mine.worth[i];
+      if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, HAND_SCALE, '=0', RED);
+      // carbon paper shows what it has turned into: the kind is the card before it, the number is here
+      if (c.card.t === 'copy') return badge(c.node, HAND_SCALE, '=' + worth, worth ? YELLOW : RED);
+      if (worth !== c.card.v) badge(c.node, HAND_SCALE, signed(worth - c.card.v));
     });
     for (const c of this.#hand) {
-      if (!c || prog.includes(c)) continue;
-      const plus = effective([c.card], always)[0] - c.card.v;
+      if (!c || prog.includes(c) || c.card.t === 'copy') continue;
+      const plus = effective([c.card], always, d.power)[0] - c.card.v;
       if (plus) badge(c.node, HAND_SCALE, signed(plus));
     }
     const back = Math.min(b.you.def, b.foe.atk);
     const extras = [
       mods.includes('ground') && t('note.shield', 1), mods.includes('kettle') && t('note.heal', 1),
       b.you.extra && t('note.combo', b.you.extra), b.you.mirror && back && t('note.mirror', back),
+      b.you.power && t('note.amp', b.you.power),
     ].filter(Boolean).join(' ');
     const p = this.#programPose.t;
     note(extras, [p[0] + Math.max(0, prog.length - 1) / 2 * PROGRAM_STEP + 0.12, p[1], p[2]], YELLOW);

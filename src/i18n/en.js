@@ -3,6 +3,7 @@ export const en = {
   // card kinds and what they do
   'type.atk': 'STRIKE', 'type.def': 'SHIELD', 'type.heal': 'REST', 'type.gear': 'BOOST',
   'type.pierce': 'PIERCE', 'type.counter': 'RECOIL', 'type.drain': 'DRAIN',
+  'type.copy': 'CARBON', 'type.ram': 'RAM', 'type.amp': 'OVERCLOCK',
   'text.atk': 'DEALS {0} DAMAGE',
   'text.def': 'BLOCKS {0} DAMAGE THIS TURN',
   'text.heal': 'RESTORES {0}',
@@ -10,6 +11,9 @@ export const en = {
   'text.pierce': '{0} DAMAGE PAST THE SHIELD',
   'text.counter': '{0} DAMAGE IF THE MACHINE STRIKES',
   'text.drain': '{0} DAMAGE, WHAT LANDS HEALS YOU',
+  'text.copy': 'REPEATS THE CARD BEFORE IT, UP TO {0}',
+  'text.ram': '{0} DAMAGE PLUS YOUR SHIELD THIS TURN',
+  'text.amp': 'ALL STRIKES +{0} UNTIL THE SHIFT ENDS',
 
   // the machine's programs and their traits
   'prog.ledger': 'LEDGER', 'prog.audit': 'AUDIT', 'prog.crunch': 'CRUNCH', 'prog.service': 'MAINTENANCE',
@@ -53,8 +57,8 @@ export const en = {
 
   // the room: status line and labels
   'status.quarter': 'Q{0}', 'status.shift': 'SHIFT {0}/{1}', 'status.discards': 'DISCARDS {0}', 'status.talons': 'COUPONS {0}',
-  'label.foe': 'CPU', 'label.you': 'YOU',
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
+  'note.amp': '+{0} CLOCK',
 
   // the room: lines
   'say.shiftStart': '«{0}»: {1}.',

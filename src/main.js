@@ -41,6 +41,7 @@ const ctx = {
     foeHp: Number(params.get('foe')) || 0, hp: Number(params.get('hp')) || 0,
     shift: Number(params.get('shift')) || 0, seniority: Number(params.get('seniority')) || 0,
     trait: params.get('trait') || '',          // ?trait=hidden gives every program that trait
+    deck: params.get('deck') || '',            // ?deck=def5,ram3,copy6,amp2,atk4 plays with exactly these cards
     shop: params.has('shop'),                  // ?shop opens the supply hatch at once, with coupons to spend
   },
   /**

@@ -285,7 +285,7 @@ def display(name, panel, cx, cy, text, w=0.036, h=0.075, t=0.009, pitch=0.062):
 # ── два табло справа: на верхнем оба запаса, на нижнем — что с ними сделает ход ──
 SX, SY = 0.775, -0.02
 SCORE_TILT = math.radians(42)
-prism('score_box', [(SY - 0.105, DZ), (SY + 0.125, DZ), (SY + 0.125, DZ + 0.205), (SY + 0.095, DZ + 0.208)], SX - 0.26, SX + 0.26, 'console')
+prism('score_box', [(SY - 0.121, DZ), (SY + 0.21, DZ), (SY + 0.21, DZ + 0.268), (SY + 0.180, DZ + 0.268)], SX - 0.26, SX + 0.26, 'console')
 score = empty('score_panel', (SX, SY - 0.005, DZ + 0.107), (SCORE_TILT, 0, 0))
 box('score_frame_hp', (0.49, 0.135, 0.004), (0, 0.068, 0.001), 'chrome', parent=score)
 box('score_frame_turn', (0.49, 0.115, 0.004), (0, -0.068, 0.001), 'chrome', parent=score)
@@ -293,11 +293,19 @@ display('tablo_norm', score, -0.118, 0.068, ' 29')          # слева — е�
 display('tablo_out', score, 0.118, 0.068, ' 20')            # справа — ваш
 display('tablo_dnorm', score, -0.118, -0.068, ' -5', h=0.06)
 display('tablo_dout', score, 0.118, -0.068, ' -4', h=0.06)
-# значки над столбцами, без слов: бобина — она, карта — вы
-cyl('score_icon_foe', 0.024, 0.008, (-0.118, 0.158, 0.004), 'reel', verts=10, parent=score)
-cyl('score_icon_foe_hub', 0.009, 0.01, (-0.118, 0.158, 0.005), 'ink', verts=6, parent=score)
-box('score_icon_you', (0.05, 0.03, 0.006), (0.118, 0.158, 0.004), 'card', parent=score)
-box('score_icon_you_stripe', (0.05, 0.008, 0.007), (0.118, 0.169, 0.004), 'suit_r', parent=score)
+# над столбцами — кто есть кто, без слов: слева маленькая машина, справа оператор
+IY = 0.190
+for cx, nm in ((-0.118, 'foe'), (0.118, 'you')):
+    box(f'score_plaque_{nm}', (0.20, 0.094, 0.006), (cx, IY, 0.003), 'panel_black', parent=score)
+box('score_foe_body', (0.15, 0.072, 0.008), (-0.118, IY, 0.008), 'console', parent=score)
+for side, nm in ((-1, 'L'), (1, 'R')):
+    cyl(f'score_foe_reel_{nm}', 0.021, 0.006, (-0.118 + side * 0.036, IY + 0.010, 0.014), 'reel', verts=10, parent=score)
+    box(f'score_foe_eye_{nm}', (0.013, 0.013, 0.004), (-0.118 + side * 0.036, IY + 0.010, 0.019), 'lamp_amber', parent=score)   # в игре повторяют зрачки машины
+box('score_foe_mouth', (0.062, 0.011, 0.004), (-0.118, IY - 0.024, 0.014), 'panel_black', parent=score)
+cyl('score_you_head', 0.024, 0.008, (0.118, IY + 0.016, 0.010), 'paper', verts=10, parent=score)
+box('score_you_body', (0.090, 0.030, 0.008), (0.118, IY - 0.028, 0.010), 'paper', parent=score)
+box('score_you_neck', (0.028, 0.02, 0.008), (0.118, IY - 0.010, 0.010), 'paper', parent=score)
+box('score_you_badge', (0.018, 0.013, 0.004), (0.118 + 0.024, IY - 0.028, 0.016), 'suit_r', parent=score)
 
 # лоток на сукне: сюда машина выкладывает свои карты, наклон — к игроку
 LEDGE = [(0.215, DZ), (0.44, DZ), (0.44, DZ + 0.112), (0.327, DZ + 0.112)]

@@ -2,12 +2,14 @@
 //  1. every text key used in the code exists in both dictionaries, and the dictionaries match
 //  2. every scene object the code asks for by name exists in art/room.glb
 //  3. the supply cabinet: goods stand upright facing the camera; the fanned deck faces you and fits the frame
+//  4. the cards: every kind has a face, a colour and a place in the write-off layout; the kinds that work together add up
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { mat4, quat } from '../src/math/m4.js';
+import { quat } from '../src/math/m4.js';
 import { ru } from '../src/i18n/ru.js';
 import { en } from '../src/i18n/en.js';
-import { MODS, PERKS, TYPES } from '../src/game/Rules.js';
+import { MODS, PERKS, TYPES, reading, tally, shopOffers, starterDeck } from '../src/game/Rules.js';
+import { ICON, cardGeom } from '../src/game/CardMesh.js';
 
 let failed = 0;
 const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); } };
@@ -39,6 +41,7 @@ for (const side of 'LR') asked.add(`eye_${side}_well`);
 for (let i = 0; i < 5; i++) asked.add(`hand_card_${i}`);
 for (let k = 0; k < 6; k++) { asked.add(`toggle_nut_${k}`); asked.add(`toggle_lamp_${k}`); }
 for (let k = 0; k < 4; k++) asked.add(`shelf_slot_${k}`);
+for (const side of 'LR') asked.add(`score_foe_eye_${side}`);
 for (const p of ['tablo_norm', 'tablo_out', 'tablo_dnorm', 'tablo_dout']) for (let i = 0; i < 3; i++) for (const s of 'abcdefg') asked.add(`${p}_${i}_${s}`);
 for (const name of asked) ok(nodes.has(name), `room.glb has no object "${name}"`);
 const lights = new Set(gltf.nodes.filter(n => n.extensions?.KHR_lights_punctual).map(n => n.name));
@@ -84,31 +87,34 @@ for (const n of [9, 16, 18, 24, 28, 32]) {
   console.log(`fan of ${n}: ${cols}x${rows}, card ${(0.187 * scale / (DIST * tanH) * 160).toFixed(0)} px wide, from ${(120 - px(top)).toFixed(0)} to ${(120 - px(bottom)).toFixed(0)} px`);
 }
 
-// 4 ── the labels over the two boards: on screen, side by side, in both languages
+// 4 ── the cards
 {
-  const parentOf = new Map();
-  gltf.nodes.forEach((n, i) => (n.children ?? []).forEach(c => parentOf.set(c, i)));
-  const world = name => {
-    let i = gltf.nodes.findIndex(n => n.name === name), m = mat4.create();
-    for (; i !== undefined; i = parentOf.get(i)) {
-      const n = gltf.nodes[i], local = mat4.fromTRS(mat4.create(), n.translation ?? [0, 0, 0], n.rotation ?? [0, 0, 0, 1], n.scale ?? [1, 1, 1]);
-      m = mat4.multiply(mat4.create(), local, m);
-    }
-    return [m[12], m[13], m[14]];
-  };
-  const desk = pose('Cam_console'), f = quat.rotate(desk.r, [0, 0, -1]), r = quat.rotate(desk.r, [1, 0, 0]), u = quat.rotate(desk.r, [0, 1, 0]);
-  const tv = Math.tan(gltf.cameras[nodes.get('Cam_console').camera].perspective.yfov / 2), th = tv * 4 / 3;
-  const px = name => {
-    const p = world(name), d = [p[0] - desk.t[0], p[1] + 0.06 - desk.t[1], p[2] - desk.t[2]], z = dot(d, f);
-    return [160 + dot(d, r) / (z * th) * 160, 120 - dot(d, u) / (z * tv) * 120 - 8];
-  };
-  const foe = px('tablo_norm_window'), you = px('tablo_out_window');
-  for (const [lang, dict] of [['ru', ru], ['en', en]]) {
-    const wf = dict['label.foe'].length * 6 + 5, wy = dict['label.you'].length * 6 + 5;
-    ok(you[0] - foe[0] >= (wf + wy) / 2 + 1, `${lang}: board labels overlap`);
-    ok(foe[0] - wf / 2 > 0 && you[0] + wy / 2 < 320 && foe[1] > 12 && you[1] > 12, `${lang}: board labels are off screen`);
+  const kinds = Object.keys(TYPES);
+  const mats = { card: { color: [1, 1, 1] }, ink: { color: [0, 0, 0] } };
+  for (const s of 'rgby') mats['suit_' + s] = { color: [0.5, 0.5, 0.5] };
+  const order = room.match(/PILE_ORDER = \[([^\]]+)\]/)[1].split(',').map(s => s.trim().replace(/'/g, ''));
+  for (const k of kinds) {
+    ok(ICON[k]?.length === 7 && ICON[k].every(row => row.length === 7), `card "${k}" has no 7x7 picture`);
+    ok(order.includes(k), `card "${k}" has no place in the write-off layout`);
+    try { cardGeom({ t: k, v: 7 }, mats); cardGeom({ t: k, v: 12, hidden: true }, mats, 1.5); } catch (e) { ok(false, `card "${k}" cannot be drawn: ${e.message}`); }
   }
-  console.log(`board labels: "${ru['label.foe']}" at ${foe.map(v => v.toFixed(0))} px, "${ru['label.you']}" at ${you.map(v => v.toFixed(0))} px`);
+  for (const a of kinds) for (const b of kinds) {
+    if (a < b) ok(ICON[a].join() !== ICON[b].join(), `cards "${a}" and "${b}" share a picture`);
+  }
+  const c = (t, v) => ({ t, v }), same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: got ${JSON.stringify(got)}`);
+  same(reading([c('atk', 5), c('copy', 4)]).worth, [5, 4], 'carbon paper after a strike of 5 is a strike of 4');
+  same(reading([c('atk', 3), c('copy', 8)]).worth, [3, 3], 'carbon paper repeats no more than the card before it');
+  same(reading([c('copy', 6), c('atk', 5)]).worth, [0, 5], 'carbon paper played first is worth nothing');
+  same(reading([c('amp', 1), c('copy', 9)]).power, 2, 'carbon paper cannot overclock harder than the card it repeats');
+  same(tally([c('def', 5), c('ram', 2)]).atk, 7, 'a ram strikes for its number plus the shield');
+  same(tally([c('ram', 2), c('def', 5), c('copy', 6)], ['ground']).atk, 13, 'a ram counts every shield of the turn, whatever the order');
+  same(tally([c('amp', 2), c('atk', 3)], [], 1), { ...tally([]), atk: 6, power: 3 }, 'overclock adds to strikes after it and stays');
+  same(tally([c('gear', 3), c('amp', 2), c('atk', 3)]).power, 2, 'a boost does not make an overclock bigger');
+  same(tally([c('atk', 3), c('copy', 5), c('copy', 2)], ['combo']).extra, 5, 'carbon papers keep a streak of one kind going');
+  const seen = new Set(starterDeck({}).map(x => x.t));
+  for (let k = 0; k < 400; k++) for (const o of shopOffers([], { counter: 1, drain: 1 })) if (o.kind === 'card') seen.add(o.card.t);
+  for (const k of kinds) ok(seen.has(k), `card "${k}" never turns up in a deck or on the shelf`);
+  console.log(`cards: ${kinds.length} kinds - ${kinds.join(', ')}`);
 }
 
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');

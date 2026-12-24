@@ -3,6 +3,7 @@ export const ru = {
   // виды карт и что они делают
   'type.atk': 'РАЗРЯД', 'type.def': 'ЩИТ', 'type.heal': 'ОТДЫХ', 'type.gear': 'ФОРСАЖ',
   'type.pierce': 'ПРОБОЙ', 'type.counter': 'ОТДАЧА', 'type.drain': 'ОТКАЧКА',
+  'type.copy': 'КОПИРКА', 'type.ram': 'ТАРАН', 'type.amp': 'РАЗГОН',
   'text.atk': 'НАНОСИТ {0} УРОНА',
   'text.def': 'ГАСИТ {0} УРОНА В ЭТОТ ХОД',
   'text.heal': 'ВОССТАНАВЛИВАЕТ {0}',
@@ -10,6 +11,9 @@ export const ru = {
   'text.pierce': '{0} УРОНА МИМО ЩИТА',
   'text.counter': '{0} УРОНА, ЕСЛИ ЭВМ СЕЙЧАС БЬЕТ',
   'text.drain': '{0} УРОНА, ПРОШЕДШЕЕ ЛЕЧИТ ВАС',
+  'text.copy': 'ПОВТОРЯЕТ КАРТУ ПЕРЕД НЕЙ, ДО {0}',
+  'text.ram': '{0} УРОНА ПЛЮС ВАШ ЩИТ В ЭТОТ ХОД',
+  'text.amp': 'ВСЕ РАЗРЯДЫ +{0} ДО КОНЦА СМЕНЫ',
 
   // программы ЭВМ и их особенности
   'prog.ledger': 'УЧЕТ', 'prog.audit': 'КОНТРОЛЬ', 'prog.crunch': 'АВРАЛ', 'prog.service': 'ПРОФИЛАКТИКА',
@@ -53,8 +57,8 @@ export const ru = {
 
   // зал: строка состояния и подписи
   'status.quarter': 'КВ.{0}', 'status.shift': 'СМЕНА {0}/{1}', 'status.discards': 'СБРОСЫ {0}', 'status.talons': 'ТАЛОНЫ {0}',
-  'label.foe': 'ЭВМ', 'label.you': 'ВЫ',
   'note.shield': '+{0} ЩИТ', 'note.heal': '+{0} ЛЕЧ', 'note.combo': '+{0} СЕРИЯ', 'note.mirror': '+{0} ОТРАЖ',
+  'note.amp': '+{0} РАЗГОН',
 
   // зал: реплики
   'say.shiftStart': '«{0}»: {1}.',
