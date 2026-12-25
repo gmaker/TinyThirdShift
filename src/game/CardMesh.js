@@ -11,6 +11,9 @@ import { CARD_ART }    from './CardArt.js';
  * the top left corner — both stay visible when the next card of the hand lies over this one. The rest is
  * a 12 x 11 picture of what the card does.
  *
+ * A rare card is told from the others at a glance: black stock in a gold frame, gold number, picture drawn
+ * light on dark.
+ *
  * Local frame matches the markers exported in room.glb: the card lies in the XZ plane facing +Y with its
  * top edge towards -Z, so any pose taken from the scene (deck, reader, tray, slot) fits as is.
  * Geometry is built at its real size; make a card bigger with the node's scale.
@@ -22,14 +25,16 @@ export const ICON = CARD_ART.pictures;
 const U = CARD_W / 15, PICTURE_Y = 7.25;
 const WHITE = [0.86, 0.84, 0.76], GREY = [0.30, 0.32, 0.34], AMBER = [0.80, 0.36, 0.05];
 const BACK = [0.07, 0.10, 0.13];
+/** Rare cards: the black stock they are printed on, the gold of their frame and number, a grey that shows on black. */
+const STOCK = [0.03, 0.035, 0.05], GOLD = [0.80, 0.56, 0.12], PALE = [0.55, 0.58, 0.62];
 /** A card that shines by itself shines like something under the table lamp: warm. */
 const WARM = [1.12, 0.86, 0.58];
 
-/** The colours the letters of a picture stand for, for one kind of card. */
-function palette(tone, ink) {
+/** The colours the letters of a picture stand for, for one kind of card; on a rare card's black stock ink would not show. */
+function palette(tone, ink, rare = false) {
   return {
     '#': tone, '+': tone.map(v => v + (1 - v) * 0.45), '-': tone.map(v => v * 0.5),
-    o: ink, w: WHITE, g: GREY, y: AMBER,
+    o: rare ? GOLD : ink, w: WHITE, g: rare ? PALE : GREY, y: AMBER,
   };
 }
 
@@ -41,8 +46,8 @@ function palette(tone, ink) {
  * @returns {import('../gfx/Gltf.js').Geom}
  */
 export function cardGeom(card, mats, { emit = 0 } = {}) {
-  const type = TYPES[card.t];
-  const paper = mats.card.color, ink = mats.ink.color;
+  const type = TYPES[card.t], rare = !!type.rare;
+  const ink = mats.ink.color, paper = rare ? STOCK : mats.card.color, print = rare ? GOLD : ink;
   const tone = type.color ?? mats['suit_' + type.suit].color;
   const g = new GeomBuilder();
   /** Face pixels (x from the left edge, y down from the top) → glTF local. */
@@ -74,20 +79,21 @@ export function cardGeom(card, mats, { emit = 0 } = {}) {
     picture(CARD_ART.hidden, palette(tone, ink), 1.5, 5);
     return g.build();
   }
-  sheet(0.55, paper, 0.0003);                            // …with the paper laid over it
-  rect(0.55, 1.4, 1.6, 19.6, tone);                      // the strip of its kind down the left edge
-  rect(2, 20, 14, 20.45, tone);
+  if (rare) sheet(0.4, GOLD, 0.00015);                   // …a gold frame inside it, if the card is a rare one…
+  sheet(rare ? 0.95 : 0.55, paper, 0.0003);              // …and the paper laid over that
+  rect(rare ? 0.95 : 0.55, 1.4, 1.6, 19.6, tone);        // the strip of its kind down the left edge
+  if (!rare) rect(2, 20, 14, 20.45, tone);
 
-  const digits = String(printed(card));
+  const digits = type.blank ? '' : String(printed(card));     // carbon paper has no number: the tab runs the whole width
   [...digits].forEach((ch, i) => {
     const bits = CARD_ART.digits[ch];
     for (let b = 0; b < 15; b++) {
-      if (bits[b] === '1') rect(2.25 + i * 4 + b % 3, 1.5 + (b / 3 | 0), 3.25 + i * 4 + b % 3, 2.5 + (b / 3 | 0), ink);
+      if (bits[b] === '1') rect(2.25 + i * 4 + b % 3, 1.5 + (b / 3 | 0), 3.25 + i * 4 + b % 3, 2.5 + (b / 3 | 0), print);
     }
   });
-  rect(2.25 + digits.length * 4, 1.5, 14, 2.4, tone);    // a tab of the same colour beside the number
-  picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * 0.42), 0.00045);   // its shadow lifts the picture off the paper
-  picture(ICON[card.t], palette(tone, ink), 2, PICTURE_Y);
+  rect(2.25 + digits.length * 4, 1.5, rare ? 13.6 : 14, 2.4, tone);    // a tab of the same colour beside the number
+  if (!rare) picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * 0.42), 0.00045);   // its shadow lifts the picture off the paper
+  picture(ICON[card.t], palette(tone, ink, rare), 2, PICTURE_Y);
   return g.build();
 }
 
@@ -122,7 +128,7 @@ export function handPose(cam, i, n, lifted = false) {
  * @returns {{ cols: number, rows: number, stepX: number, stepY: number, scale: number }}
  */
 export function gridLayout(n, width) {
-  const cols = n <= 16 ? 8 : n <= 27 ? 9 : 10, rows = Math.ceil(n / cols);
+  const cols = n <= 16 ? 8 : n <= 27 ? 9 : Math.max(10, Math.ceil(n / 4)), rows = Math.ceil(n / cols);   // never more than four rows
   const stepX = width / cols, scale = stepX * 0.9 / CARD_W;
   return { cols, rows, stepX, stepY: CARD_H * scale * 1.1, scale };
 }

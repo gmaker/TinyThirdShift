@@ -6,17 +6,32 @@
  * (three or four once you have bought the extra hands), in order, and both sides resolve at once. Whoever runs out of reserve loses the shift.
  *
  * Three layers of growth:
- *   cards   — bought for the deck from the supply manager, last for the run
+ *   cards   — one of three face-down ones after every duel won, more from the supply manager; last for the run
  *   modules — toggles on the console, last for the run
  *   perks   — bought with seniority in the personnel office, last forever (see Save.js)
  */
 
 /**
- * Ten kinds of card. Seven stand on their own; three only make sense next to others:
- *   copy — carbon paper: repeats the card played before it, no stronger than its own number
+ * Sixteen kinds of card, and you do not meet them all at once.
+ *
+ * Plain — strike, shield, rest: the deck a quarter starts with holds nothing else.
+ *
+ * Special — they come in as the quarter goes on: a kind turns up (among the cards a beaten program drops
+ * and on the supply manager's shelf) once shift number `from` is behind you; two of them also need a perk.
+ * Three only make sense next to other cards:
+ *   copy — carbon paper: repeats the card played before it (the one to its left); it has no number of its own
  *   ram  — strikes for its number plus all the shield you put up this turn
  *   amp  — overclock: every strike of yours is that much stronger until the shift ends
- * @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'|'copy'|'ram'|'amp'} CardType
+ *
+ * Rare — off the books, and stronger than a card has any right to be; a deck holds RARE_LIMIT of them at most:
+ *   crowbar   — its number past the shield, and the machine's shield does not count at all this turn
+ *   smoke     — a smoke break: the machine's strikes miss you this turn, and you rest for its number
+ *   overload  — a huge strike that costs you OVERLOAD_BACKFIRE of your own reserve
+ *   echo      — a strike that goes back on top of the stack, so it is in your hand again next turn
+ *   jam       — every card of the machine is that much weaker this turn
+ *   moonlight — a job on the side: coupons, and nothing else
+ * @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'|'copy'|'ram'|'amp'
+ *          |'crowbar'|'smoke'|'overload'|'echo'|'jam'|'moonlight'} CardType
  */
 /**
  * `v` is what the card is worth; `plus` is the part of it added on top of the printed number (the machine's
@@ -24,19 +39,30 @@
  * @typedef {{ t: CardType, v: number, plus?: number, hidden?: boolean }} Card
  */
 
-/** `suit` picks a colour from room.glb, `color` gives one directly (linear RGB). Names are in src/i18n. */
+/**
+ * `suit` picks a colour from room.glb, `color` gives one directly (linear RGB); a rare card is printed on
+ * black stock, so its colour is a bright one. A `blank` kind carries no number. Names are in src/i18n.
+ */
 export const TYPES = {
-  atk:     { suit: 'r' },
-  def:     { suit: 'b' },
-  heal:    { suit: 'g' },
-  gear:    { suit: 'y' },
-  pierce:  { color: [0.22, 0.07, 0.42] },
-  counter: { color: [0.75, 0.22, 0.02] },
-  drain:   { color: [0.45, 0.02, 0.22] },
-  copy:    { color: [0.02, 0.36, 0.40] },
-  ram:     { color: [0.33, 0.17, 0.05] },
-  amp:     { color: [0.80, 0.12, 0.45] },
+  atk:       { suit: 'r' },
+  def:       { suit: 'b' },
+  heal:      { suit: 'g' },
+  gear:      { suit: 'y' },
+  pierce:    { color: [0.22, 0.07, 0.42], from: 1 },
+  counter:   { color: [0.75, 0.22, 0.02], from: 2, perk: 'counter' },
+  drain:     { color: [0.45, 0.02, 0.22], from: 3, perk: 'drain' },
+  copy:      { color: [0.02, 0.36, 0.40], from: 3, blank: true },
+  ram:       { color: [0.33, 0.17, 0.05], from: 2 },
+  amp:       { color: [0.80, 0.12, 0.45], from: 4 },
+  crowbar:   { color: [0.55, 0.62, 0.72], rare: true },
+  smoke:     { color: [0.85, 0.40, 0.10], rare: true },
+  overload:  { color: [0.95, 0.14, 0.05], rare: true },
+  echo:      { color: [0.10, 0.72, 0.80], rare: true, returns: true },
+  jam:       { color: [0.35, 0.85, 0.40], rare: true },
+  moonlight: { color: [0.92, 0.66, 0.12], rare: true },
 };
+/** The kinds that count as a strike for the overclock and the amplifier module. */
+const STRIKES = new Set(['atk', 'echo']);
 
 export const HAND_SIZE       = 5;
 export const BASE_PLAYS      = 2;
@@ -47,6 +73,9 @@ export const MOD_SLOTS       = 6;
 export const SHIFTS          = 8;
 export const MIN_DECK        = 8;
 export const SCRAP_PRICE     = 2;
+export const PRIZES          = 3;       // face-down cards a beaten program drops; each is yours to take or to leave
+export const RARE_LIMIT      = 2;       // rare cards a deck may hold
+export const OVERLOAD_BACKFIRE = 3;     // what an overload costs you
 
 // ── The machine ──────────────────────────────────────────────────────────────
 
@@ -56,36 +85,55 @@ export const SCRAP_PRICE     = 2;
  * cut (your hand is 4), pierce (plays piercing cards), rage (strikes +2 below half reserve).
  * Their wording, like every other text, is in src/i18n.
  */
-/** `w` are draw weights per card type, `dv` shifts card values for programs whose trait already hits hard. */
+/**
+ * `w` are draw weights per card type, `dv` shifts card values for programs whose trait already hits hard.
+ * `since` is the first shift a program may turn up on: the ones that only make a duel sharper come early,
+ * the ones that wear you down wait for the second half of the quarter. A trait that is as good as extra
+ * reserve (a shield or a rest every turn) comes with less reserve of its own — `hs` scales it.
+ */
 const FIRST = { id: 'ledger', trait: null, w: { atk: 5, def: 3 } };
 const BOSS  = { id: 'committee', trait: 'triple', w: { atk: 5, def: 4, heal: 2, gear: 2 }, dv: -1 };
 const PROGRAMS = [
-  { id: 'audit', trait: 'armor',  w: { atk: 4, def: 3, heal: 1 } },
-  { id: 'crunch', trait: 'triple', w: { atk: 6, def: 2, gear: 1 }, dv: -1 },
-  { id: 'service', trait: 'regen',  w: { atk: 5, def: 3 } },
-  { id: 'optimizer', trait: 'grow',   w: { atk: 5, def: 3, heal: 1 }, dv: -1 },
-  { id: 'inspection', trait: 'hidden', w: { atk: 5, def: 3, heal: 1, gear: 2 } },
-  { id: 'layoffs', trait: 'cut',    w: { atk: 5, def: 3, heal: 1, gear: 1 } },
-  { id: 'stocktake', trait: 'pierce', w: { atk: 3, pierce: 3, def: 3, heal: 1 } },
-  { id: 'deadline', trait: 'rage',   w: { atk: 6, def: 2, heal: 1, gear: 1 } },
-];
-
-/** Reserve and card values by shift, for the first quarter. */
-const TIERS = [
-  { hp: 15, lo: 2, hi: 4 }, { hp: 19, lo: 2, hi: 5 }, { hp: 22, lo: 2, hi: 5 }, { hp: 26, lo: 3, hi: 5 },
-  { hp: 29, lo: 3, hi: 6 }, { hp: 33, lo: 3, hi: 7 }, { hp: 36, lo: 4, hi: 7 }, { hp: 52, lo: 4, hi: 7 },
+  { id: 'inspection', trait: 'hidden', since: 2, w: { atk: 5, def: 3, heal: 1, gear: 2 } },
+  { id: 'layoffs', trait: 'cut',    since: 2, w: { atk: 5, def: 3, heal: 1, gear: 1 } },
+  { id: 'crunch', trait: 'triple', since: 2, w: { atk: 6, def: 2, gear: 1 }, dv: -1 },
+  { id: 'stocktake', trait: 'pierce', since: 3, w: { atk: 3, pierce: 3, def: 3, heal: 1 } },
+  { id: 'deadline', trait: 'rage',   since: 3, w: { atk: 6, def: 2, heal: 1, gear: 1 } },
+  { id: 'optimizer', trait: 'grow',   since: 4, w: { atk: 5, def: 3, heal: 1 }, dv: -1 },
+  { id: 'audit', trait: 'armor',  since: 5, w: { atk: 5, def: 2, heal: 1 }, hs: 0.75 },
+  { id: 'service', trait: 'regen',  since: 5, w: { atk: 6, def: 2 }, hs: 0.75 },
 ];
 
 /**
- * The eight programs of one run: the tutorial one, six of the eight specials in random order, the boss.
+ * Reserve and card values by shift, for the first quarter. The first four shifts are there to be won: short
+ * duels against small numbers, while the deck is still the one you were handed. From the fifth on the
+ * reserves and the cards step up, and the deck you have put together by then has to carry it.
+ */
+const TIERS = [
+  { hp: 12, lo: 2, hi: 4 }, { hp: 15, lo: 2, hi: 4 }, { hp: 18, lo: 2, hi: 5 }, { hp: 24, lo: 3, hi: 5 },
+  { hp: 32, lo: 3, hi: 7 }, { hp: 37, lo: 3, hi: 7 }, { hp: 42, lo: 4, hi: 7 }, { hp: 48, lo: 5, hi: 8 },
+];
+
+/** Six of the eight special programs for shifts 2 to 7: at random, but none before its own shift. */
+function lineup(rnd) {
+  const left = [...PROGRAMS], out = [];
+  for (let shift = 2; shift < SHIFTS; shift++) {
+    const fit = left.filter(p => p.since <= shift);
+    out.push(...left.splice(left.indexOf(fit[Math.floor(rnd() * fit.length)]), 1));
+  }
+  return out;
+}
+
+/**
+ * The eight programs of one run: the tutorial one, six of the eight specials (see `lineup`), the boss.
  * Each next quarter gives them a fifth more reserve and stronger cards (the top value first, then the bottom one).
  */
 export function makeEnemies(quarter = 1, rnd = Math.random) {
   const q = Math.max(0, quarter - 1);
-  const picks = [FIRST, ...shuffle([...PROGRAMS], rnd).slice(0, SHIFTS - 2), BOSS];
+  const picks = [FIRST, ...lineup(rnd), BOSS];
   return picks.map((p, i) => ({
     id: p.id, trait: p.trait, w: p.w,
-    hp: Math.round(TIERS[i].hp * (1 + 0.2 * q)),
+    hp: Math.round(TIERS[i].hp * (p.hs ?? 1) * (1 + 0.2 * q)),
     lo: Math.max(1, TIERS[i].lo + (p.dv ?? 0) + Math.floor(q / 2)), hi: Math.max(2, TIERS[i].hi + (p.dv ?? 0) + Math.ceil(q / 2)),
   }));
 }
@@ -154,9 +202,9 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * A set of cards read in play order: what kind each one acts as, what it is really worth, and how far
  * the overclock has got by the end.
  *
- * Carbon paper takes the kind of the card before it and that card's printed number, capped by its own;
+ * Carbon paper takes the kind of the card before it and that card's printed number;
  * played first it copies nothing and is worth nothing. An overclock card is never boosted — it raises
- * `power` by exactly its number, and strikes after it (this turn and every later one) get that much.
+ * `power` by exactly its number, and strikes after it (this turn and every later one, echoes included) get that much.
  * A ram adds the whole turn's shield, wherever the shields stand in the order.
  * @param {Card[]} cards
  * @param {string[]} [mods]
@@ -170,7 +218,7 @@ export function reading(cards, mods = [], power = 0) {
     if (c.t !== 'copy') { kinds.push(c.t); base.push(c.v); return; }
     const k = i ? kinds[i - 1] : null;
     kinds.push(k);
-    base.push(k ? Math.min(c.v, base[i - 1]) : 0);
+    base.push(k ? base[i - 1] : 0);
   });
   let bonus = 0;
   const worth = cards.map((c, i) => {
@@ -181,7 +229,7 @@ export function reading(cards, mods = [], power = 0) {
     if (k === 'gear') { bonus += v; return v; }
     v += bonus;
     if (!has('fuse')) bonus = 0;
-    if (k === 'atk')  v += power + (has('boost') ? 1 : 0);
+    if (STRIKES.has(k)) v += power + (has('boost') ? 1 : 0);
     if (k === 'heal' && has('thermos')) v += 2;
     return v;
   });
@@ -204,6 +252,9 @@ export function effective(cards, mods = [], power = 0) {
 
 /**
  * What a set of cards adds up to, in play order. `power` in the result is the overclock after these cards.
+ * The rare kinds leave their own marks: `breach` (the other side's shield does not count), `dodge` (its
+ * strikes miss), `self` (damage you do to yourself), `jam` (each of its cards is that much weaker) and
+ * `talons` (coupons earned on the spot).
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]
@@ -212,23 +263,42 @@ export function tally(cards, mods = [], power = 0) {
   const has = id => mods.includes(id);
   const read = reading(cards, mods, power);
   const r = { atk: 0, pierce: 0, def: has('ground') ? 1 : 0, heal: has('kettle') ? 1 : 0, drain: 0, counter: 0,
-              extra: 0, mirror: has('mirror'), power: read.power };
+              extra: 0, mirror: has('mirror'), power: read.power, breach: false, dodge: false, self: 0, jam: 0, talons: 0 };
   read.kinds.forEach((k, i) => {
     const v = read.worth[i];
-    if (k === 'atk' || k === 'ram') r.atk += v;
-    if (k === 'drain')   { r.atk += v; r.drain += v; }
-    if (k === 'pierce')  r.pierce  += v;
-    if (k === 'def')     r.def     += v;
-    if (k === 'heal')    r.heal    += v;
-    if (k === 'counter') r.counter += v;
+    if (k === 'atk' || k === 'ram' || k === 'echo') r.atk += v;
+    if (k === 'drain')     { r.atk += v; r.drain += v; }
+    if (k === 'pierce')    r.pierce  += v;
+    if (k === 'def')       r.def     += v;
+    if (k === 'heal')      r.heal    += v;
+    if (k === 'counter')   r.counter += v;
+    if (k === 'crowbar')   { r.pierce += v; r.breach = true; }
+    if (k === 'smoke')     { r.heal += v; r.dodge = true; }
+    if (k === 'overload')  { r.atk += v; r.self += OVERLOAD_BACKFIRE; }
+    if (k === 'jam')       r.jam     += v;
+    if (k === 'moonlight') r.talons  += v;
   });
   if (has('combo') && cards.length >= 3 && read.kinds[0] && read.kinds.every(k => k === read.kinds[0])) r.extra = 5;
   return r;
 }
 
-/** The machine's side of a turn, with what its trait adds on top of the cards. */
-export function foeTally(cards, enemy) {
-  const r = tally(cards);
+/**
+ * The machine's cards as they play against `jam` points of interference: each is that much weaker (never
+ * below nothing). The printed number stays, the loss goes into `plus` — so it shows as 5 -2.
+ * @param {Card[]} cards
+ * @returns {Card[]}
+ */
+export function jammed(cards, jam = 0) {
+  if (!jam) return cards;
+  return cards.map(c => { const v = Math.max(0, c.v - jam); return { ...c, v, plus: (c.plus ?? 0) - (c.v - v) }; });
+}
+
+/**
+ * The machine's side of a turn, with what its trait adds on top of the cards.
+ * @param {number} [jam]  interference from your side: `tally(yours).jam`; the trait's own bonus is not a card and stays
+ */
+export function foeTally(cards, enemy, jam = 0) {
+  const r = tally(jammed(cards, jam));
   if (enemy.trait === 'armor') r.def  += 2;
   if (enemy.trait === 'regen') r.heal += 2;
   return r;
@@ -239,10 +309,10 @@ export function foeTally(cards, enemy) {
  * @returns {{ dmgFoe: number, dmgYou: number, healFoe: number, healYou: number }}
  */
 export function resolve(you, foe) {
-  const through = Math.max(0, you.atk - foe.def), foeHits = foe.atk + foe.pierce > 0;
+  const through = Math.max(0, you.atk - (you.breach ? 0 : foe.def)), foeHits = foe.atk + foe.pierce > 0;
   return {
     dmgFoe: through + you.pierce + (foeHits ? you.counter : 0) + (you.mirror ? Math.min(you.def, foe.atk) : 0) + you.extra,
-    dmgYou: Math.max(0, foe.atk - you.def) + foe.pierce,
+    dmgYou: (you.dodge ? 0 : Math.max(0, foe.atk - you.def) + foe.pierce) + you.self,
     healFoe: foe.heal,
     healYou: you.heal + Math.min(you.drain, through),
   };
@@ -271,11 +341,14 @@ export function startTalons(perks)            { return 2 * lvl(perks, 'blat'); }
 /** Coupons for a won duel: more if you kept your nerves. */
 export function talonsFor(hpLeft, mods = []) { return 3 + Math.floor(hpLeft / 5) + (mods.includes('bonus') ? 2 : 0); }
 
-/** The 16 cards every run starts with, a carbon paper and a ram among them; each level of «ОПЫТ» adds 2 to the two weakest. @returns {Card[]} */
+/**
+ * The 16 cards every run starts with — strikes, shields, rests and two boosts to put in front of them; the
+ * other kinds have to be won. Each level of «ОПЫТ» adds 2 to the two weakest.
+ * @returns {Card[]}
+ */
 export function starterDeck(perks) {
   const of = (t, values) => values.map(v => ({ t, v }));
-  const deck = [...of('atk', [2, 3, 3, 4, 5]), ...of('def', [2, 3, 4, 5]), ...of('heal', [3, 4]),
-                ...of('gear', [2, 3]), ...of('pierce', [3]), ...of('copy', [3]), ...of('ram', [2])];
+  const deck = [...of('atk', [3, 3, 4, 4, 5, 5, 6]), ...of('def', [3, 3, 4, 4, 5]), ...of('heal', [4, 5]), ...of('gear', [2, 3])];
   for (let k = 0; k < lvl(perks, 'skill'); k++) {
     for (const c of [...deck].sort((a, b) => a.v - b.v).slice(0, 2)) c.v += 2;
   }
@@ -295,25 +368,90 @@ export function shuffle(arr, rnd = Math.random) {
   return arr;
 }
 
-/** A card's price goes by its number; the kinds whose number is small by nature are priced apart. */
-const cardPrice = c => c.t === 'amp' ? 2 + c.v : c.t === 'ram' ? 3
-                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0);
-const SHOP_VALUES = { pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2] };
+// ── New cards: what a beaten program drops and what the supply manager sells ──
+
+export const isRare = card => !!TYPES[card.t].rare;
+export const rareCount = deck => deck.filter(isRare).length;
+const RARES = Object.keys(TYPES).filter(k => TYPES[k].rare);
 
 /**
- * Three things on the supply manager's shelf: two strong cards and, if any is left, one module.
+ * The kinds (rare ones aside) that may turn up once shift number `stage` is behind you: the plain ones
+ * always, a special one from its own shift on — and only with its perk, if it needs one.
+ * @param {number} stage  1 after the first shift … SHIFTS - 1 before the commission
+ * @returns {CardType[]}
+ */
+export function kindsOpen(stage, perks) {
+  return Object.keys(TYPES).filter(k => {
+    const type = TYPES[k];
+    return !type.rare && (type.from ?? 0) <= stage && (!type.perk || lvl(perks, type.perk) > 0);
+  });
+}
+
+/** The numbers a new card may carry, by kind; any other kind goes from 5 to 8. */
+const VALUES = { gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2],
+                 crowbar: [3, 5], smoke: [3, 5], overload: [9, 12], echo: [3, 5], jam: [2, 3], moonlight: [2, 3] };
+/** A number from the kind's range; `top` (0..1) cuts the range off from above — early prizes are modest. */
+function valueOf(t, rnd, top = 1) {
+  if (TYPES[t].blank) return 0;
+  const [lo, hi] = VALUES[t] ?? [5, 8];
+  return lo + Math.min(hi - lo, Math.floor(rnd() * top * (hi - lo + 1)));
+}
+
+/** By stage: the chance that one of the three cards a beaten program drops is a rare one. */
+const RARE_ODDS = [0, 0, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75];
+/** From this stage on the supply manager now and then has a rare card under the counter. */
+const RARE_SHOP_FROM = 3, RARE_SHOP_ODDS = 0.3, RARE_PRICE = 6;
+
+/**
+ * The cards a beaten program drops, face down: you turn them over one by one and take the ones you want. Three different kinds;
+ * the ones that have only just come in are the likeliest, the plain ones the least. Now and then, while the
+ * deck has room for it, one of the three is rare — one the deck does not hold yet, if there is such a kind.
+ * @param {number} stage  the number of the shift just won
+ * @param {Card[]} [deck]
+ * @returns {Card[]}
+ */
+export function prizeCards(stage, deck = [], perks = {}, rnd = Math.random) {
+  const pool = {};
+  for (const k of kindsOpen(stage, perks)) {
+    const from = TYPES[k].from ?? 0;
+    pool[k] = !from ? 1 : from === stage ? 4 : 2;
+  }
+  const kinds = [];
+  while (kinds.length < PRIZES && Object.keys(pool).length) {
+    const k = weighted(pool, rnd);
+    kinds.push(k);
+    delete pool[k];
+  }
+  if (rareCount(deck) < RARE_LIMIT && rnd() < (RARE_ODDS[stage] ?? 0)) {
+    const fresh = RARES.filter(k => !deck.some(c => c.t === k)), from = fresh.length ? fresh : RARES;
+    kinds[Math.floor(rnd() * kinds.length)] = from[Math.floor(rnd() * from.length)];
+  }
+  const top = 0.3 + 0.5 * Math.min(1, stage / (SHIFTS - 1));
+  return shuffle(kinds.map(t => ({ t, v: valueOf(t, rnd, TYPES[t].rare ? 1 : top) })), rnd);
+}
+
+/** A card's price goes by its number; the kinds whose number is small by nature are priced apart, and a rare one costs what it costs. */
+const cardPrice = c => TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
+                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0);
+const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
+
+/**
+ * Three things on the supply manager's shelf: two strong cards and, if any is left, one module. The cards
+ * are of the kinds that are open by now (see kindsOpen); late in the quarter one of them may be a rare one,
+ * if the deck has room for it.
+ * @param {number} [stage]  the number of the shift just won
+ * @param {Card[]} [deck]
  * @returns {({ kind: 'card', card: Card, price: number } | { kind: 'mod', mod: object, price: number })[]}
  */
-export function shopOffers(ownedMods, perks, rnd = Math.random) {
-  const pool = { atk: 4, def: 3, heal: 2, gear: 2, pierce: 2, copy: 2, ram: 2, amp: 1 };
-  if (lvl(perks, 'counter')) pool.counter = 2;
-  if (lvl(perks, 'drain'))   pool.drain   = 2;
-  const card = () => {
-    const t = weighted(pool, rnd);
-    const c = { t, v: randInt(...(SHOP_VALUES[t] ?? [5, 8]), rnd) };
-    return { kind: 'card', card: c, price: cardPrice(c) };
-  };
+export function shopOffers(ownedMods, perks, stage = SHIFTS, deck = [], rnd = Math.random) {
+  const pool = {};
+  for (const k of kindsOpen(stage, perks)) pool[k] = SHOP_WEIGHT[k] ?? 2;
+  const offer = t => { const c = { t, v: valueOf(t, rnd) }; return { kind: 'card', card: c, price: cardPrice(c) }; };
+  const card = () => offer(weighted(pool, rnd));
   const offers = [card(), card()];
+  if (stage >= RARE_SHOP_FROM && rareCount(deck) < RARE_LIMIT && rnd() < RARE_SHOP_ODDS) {
+    offers[1] = offer(RARES[Math.floor(rnd() * RARES.length)]);
+  }
   const mod = shuffle(MODS.filter(m => !ownedMods.includes(m.id) && (!m.needs || ownedMods.includes(m.needs))), rnd)[0];
   offers.push(mod && ownedMods.length < MOD_SLOTS ? { kind: 'mod', mod, price: mod.price } : card());
   return offers;
@@ -322,9 +460,9 @@ export function shopOffers(ownedMods, perks, rnd = Math.random) {
 /** What swapping the goods costs: one coupon, and one more for every swap already made in this visit. */
 export function rerollPrice(done) { return 1 + done; }
 
-/** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams and overclocks are small by nature and stay. */
+/** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams, overclocks and rare cards are small by nature, carbon paper has no number at all: they stay. */
 export function weakest(deck) {
-  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp');
+  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp' && !TYPES[c.t].blank && !isRare(c));
   return (plain.length ? plain : deck).reduce((a, c) => (c.v < a.v ? c : a));
 }
 

@@ -32,6 +32,8 @@ export class Sfx {
   foeHeal() { this.#play(Sfx.foeHeal); }
   /** Something bought or installed. */
   buy()     { this.#play(Sfx.buy); }
+  /** A rare card turns up: a bright run up the scale. */
+  rare()    { this.#play(Sfx.rare); }
   /** A menu button. */
   tick()    { this.#play(Sfx.tick); }
   /** Not allowed: nothing chosen, not enough coupons. */
@@ -92,6 +94,11 @@ export class Sfx {
     tone(ctx, dest, t, 0.06, 0.40 * vol, 'sine', 160, 80);
     tone(ctx, dest, t + 0.03, 0.30, 0.18 * vol, 'sine', 880, 880);
     tone(ctx, dest, t + 0.03, 0.22, 0.10 * vol, 'sine', 1320, 1320);
+  }
+
+  static rare(ctx, dest, t, vol) {
+    [659.25, 880, 1108.73, 1318.51, 1760].forEach((f, i) => tone(ctx, dest, t + i * 0.06, 0.30, 0.26 * vol, 'triangle', f, f));
+    tone(ctx, dest, t + 0.30, 0.50, 0.09 * vol, 'sine', 2637.02, 2637.02);
   }
 
   static tick(ctx, dest, t, vol) {

@@ -2,30 +2,45 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <!-- a phone shows the page at its own width and does not zoom it: the canvas scales itself -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c10">
   <title>Третья смена</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { height: 100%; overscroll-behavior: none; }
     body {
       background: #0b0c10;
       display: flex;
       justify-content: center;
       align-items: center;
       height: 100vh;
+      height: 100dvh;
       overflow: hidden;
       font: 14px monospace;
       color: #667;
+      /* a finger held on the picture must not select it or call up a menu */
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
     }
     /* its size is set from Renderer.js: as large as the window allows, 4:3 */
     #canvas {
       image-rendering: pixelated;
       image-rendering: crisp-edges;
+      touch-action: none;
     }
     #loading { position: absolute; }
+    /* held upright, a phone shows the room small: say so under the picture */
+    #turn { display: none; position: fixed; left: 0; right: 0; bottom: 12%; text-align: center; line-height: 1.6; }
+    @media (orientation: portrait) and (pointer: coarse) { #turn { display: block; } }
   </style>
 </head>
 <body>
   <div id="loading">загрузка…</div>
   <canvas id="canvas"></canvas>
+  <div id="turn">поверните телефон набок — будет крупнее<br>turn the phone sideways for a bigger picture</div>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

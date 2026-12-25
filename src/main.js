@@ -26,8 +26,8 @@ if (params.has('reset')) Save.reset();          // ?reset wipes seniority, perks
 const saved = Save.load();
 setLang(params.get('lang') ?? saved.lang ?? DEFAULT_LANG);   // ?lang=en forces a language for this visit
 voice.enabled = saved.sound;
-// audio may only start from a user gesture
-for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => voice.unlock(), { capture: true });
+// audio may only start from a user gesture; for a finger that is the moment it is lifted, not put down
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'keydown']) window.addEventListener(ev, () => voice.unlock(), { capture: true });
 
 /** Shared services handed to every scene. */
 const ctx = {
@@ -41,8 +41,9 @@ const ctx = {
     foeHp: Number(params.get('foe')) || 0, hp: Number(params.get('hp')) || 0,
     shift: Number(params.get('shift')) || 0, seniority: Number(params.get('seniority')) || 0,
     trait: params.get('trait') || '',          // ?trait=hidden gives every program that trait
-    deck: params.get('deck') || '',            // ?deck=def5,ram3,copy6,amp2,atk4 plays with exactly these cards
+    deck: params.get('deck') || '',            // ?deck=def5,ram3,echo4,jam2,atk4 plays with exactly these cards
     shop: params.has('shop'),                  // ?shop opens the supply hatch at once, with coupons to spend
+    prize: params.has('prize'),                // ?prize deals the three face-down cards of a won shift at once (?shift=5 for a later one)
   },
   /**
    * @param {'yard'|'room'} name

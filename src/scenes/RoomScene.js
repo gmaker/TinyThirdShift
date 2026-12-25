@@ -1,6 +1,7 @@
 import { Scene }       from './Scene.js';
 import { Scene3D }     from '../gfx/Scene3D.js';
 import { FontRu }      from '../gfx/FontRu.js';
+import { Tip, tipOf, printColor } from '../gfx/Tip.js';
 import { GeomBuilder } from '../gfx/Geom.js';
 import { W, H }        from '../gfx/Renderer.js';
 import { mat4, quat, lerp, lerp3 } from '../math/m4.js';
@@ -9,9 +10,9 @@ import { cardGeom, handPose, gridLayout, CARD_W, CARD_H } from '../game/CardMesh
 import { Save }        from '../game/Save.js';
 import { t }           from '../i18n/I18n.js';
 import {
-  HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID,
-  makeEnemies, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, resolve, settle, effective, reading, printed, TYPES,
-  playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, shopOffers, rerollPrice, seniorityFor,
+  HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE,
+  makeEnemies, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, settle, effective, reading, printed, TYPES,
+  playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
 
 /** Nodes that move, blink or change material at runtime (everything else is baked into one mesh). */
@@ -26,6 +27,8 @@ const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd
  */
 const PLAY_SCALE = 1.6, FOE_SCALE = 1.75, FOE_STEP = 0.24, DECK_SCALE = 1.45;
 const HAND_GLOW = 0.78;
+/** A face-down prize card comes this far off the tray under the pointer. */
+const PRIZE_LIFT = 0.03;
 
 /** The machine's face: brows tilt (radians, left brow; the right one mirrors) and lift (metres), pupils change colour. */
 const MOODS = {
@@ -74,7 +77,8 @@ const PERSONAS = {
 const SHELF_CARD = 1.25;
 /** The deck fanned out for a write-off: how far from your eyes, how wide, and the order of kinds. */
 const PILE_DIST = 0.62, PILE_WIDTH = 0.96;
-const PILE_ORDER = ['atk', 'pierce', 'drain', 'ram', 'counter', 'amp', 'def', 'heal', 'gear', 'copy'];
+const PILE_ORDER = ['atk', 'echo', 'overload', 'pierce', 'crowbar', 'drain', 'ram', 'counter', 'amp',
+                    'def', 'smoke', 'heal', 'jam', 'gear', 'copy', 'moonlight'];
 
 const AMBER = [255, 190, 90], GREY = [205, 210, 220], GREEN = [150, 240, 170], RED = [255, 110, 90];
 const BLUE = [130, 185, 255], YELLOW = [255, 235, 120];
@@ -113,15 +117,35 @@ const PROPS = [
 const DUST = { n: 44, min: [-0.95, 0.86, -0.55], max: [0.95, 1.80, 0.55], lamp: [0, 2.1, 0.18], spread: 0.80 };
 
 const signed = n => (n > 0 ? '+' : '') + n;
-const cardName = c => `${t('type.' + c.t)} ${c.v}`;
-const cardLine = c => t('hint.card', t('type.' + c.t), c.v, t('text.' + c.t, c.v));
+/** A card by name: its kind and its number; a kind that has no number (carbon paper) goes by the kind alone. */
+const cardName = c => (TYPES[c.t].blank ? t('type.' + c.t) : `${t('type.' + c.t)} ${c.v}`);
+/**
+ * The tag of a card: its name and number on a strip of its colour, what it does, and `foot` under the perforation.
+ * @returns {import('../gfx/Tip.js').TipData}
+ */
+function cardTip(card, mats, foot) {
+  const type = TYPES[card.t];
+  return { title: t('type.' + card.t), num: type.blank ? '' : card.v, rare: !!type.rare,
+           color: printColor(type.color ?? mats['suit_' + type.suit].color),
+           text: t('text.' + card.t, card.v, OVERLOAD_BACKFIRE), foot };
+}
+const TRAIT_INK = [176, 138, 84];
+/** The bands on the two stubs beside a prize card: take it, leave it. */
+const STUB_YES = [70, 128, 76], STUB_NO = [150, 64, 52];
+/** Is the point inside the rectangle? */
+const within = (p, b) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h;
 
 /**
  * The machine room. You hang over a gaming table; across it, in the dark, stands the machine — a box with
  * tape reels for eyes and a loudspeaker for a mouth, a different one for every program. It deals its cards
  * onto the tray, leans in to strike and backs away to defend. One duel per shift, eight shifts to a quarter.
- * Phases: 'busy' (animation running) → 'play' → 'shop' (⇄ 'scrap': picking a card to write off) → … →
- * 'over' (click returns to the main menu).
+ * Phases: 'busy' (animation running) → 'play' (⇄ 'deck': your deck spread out to look at) → 'prize' (a beaten
+ * program has dropped three cards face down: turn any of them over) ⇄ 'offer' (the one you turned over is
+ * held up: take it or leave it) → 'shop' (⇄ 'scrap': picking a card to write off) → … → 'over' (click returns to the main menu).
+ *
+ * Whatever the pointer is on says what it is with a paper tag (see Tip.js). A mouse hovers and clicks; a
+ * finger has nothing to hover with, so its first touch of a thing brings the tag out and the second one
+ * presses — nothing is done on a phone before it has been read.
  */
 export class RoomScene extends Scene {
   #ctx;
@@ -149,6 +173,8 @@ export class RoomScene extends Scene {
   #duel;                    // { foe, foeHp, foeMax, hp, hpMax, discards, size, turn, draw: Card[], used: Card[], move: {card, node}[] }
   #hand = [];               // { card, slot, node, held, token } | null per slot; `held` is false while it waits in the stack
   #program = [];
+  #prize = [];              // the cards a beaten program has dropped on its tray, still face down: { card, node, i, of, lift }
+  #opened = null;           // the one you have turned over: it waits for you to take it or leave it
   #offers = [];             // what stands on the shelves behind the shutter, each with its cell and node
   #shelf = [];              // poses of the four cells
   #rerolls = 0;             // swaps of the goods bought in this visit
@@ -158,7 +184,11 @@ export class RoomScene extends Scene {
   #hover = null;
 
   #face = 'calm'; #faceTmp = 'hurt'; #faceT = 0;
-  #hint = '';
+  #focus = null;            // the thing a finger touched last: it stays pointed at until another is touched
+  #tipNode = null; #tipT = 0;   // whose tag is out, and how far it has slid out (0..1)
+  #paper = null;            // { k } while the order is held up to your eyes: the room waits
+  #passArmed = false;       // «ПУСК» was pressed with nothing on the table: once more plays a turn without cards
+  #view = [];               // your deck spread out just to look at: { card, node }
   #last = '';
   #msg = ''; #msgT = 0; #talkT = 0;
   #compute = 0;             // seconds of "thinking" left: reels race, pupils flicker
@@ -250,19 +280,35 @@ export class RoomScene extends Scene {
     this.#ctx.pointer.consumeClick();
     this.#newRun();
     this.#startShift();
-    if (this.#ctx.debug.shop) {                    // test shortcut: skip the duel, go straight to the hatch
+    if (this.#ctx.debug.shop || this.#ctx.debug.prize) {   // test shortcuts: skip the duel, go straight to the hatch or to the prize
       this.#tw.clear();
       for (const m of this.#duel.move) s3.remove(m.node);
       this.#duel.move = [];
       this.#clearCards();
-      this.#run.talons = Math.max(this.#run.talons, 12);
       this.#msgT = this.#talkT = this.#compute = 0;
-      this.#openShop();
+      if (this.#ctx.debug.prize) {
+        this.#face = this.#stance = 'dead';
+        this.#dealPrize();
+      } else {
+        this.#run.talons = Math.max(this.#run.talons, 12);
+        this.#openShop();
+      }
+    } else if (!this.#save.runs && !this.#ctx.debug.shift) {
+      this.#paper = { k: 0 };              // a first night begins with the order: what is wanted of you
     }
   }
 
   update(dt) {
     this.#time += dt;
+    const ptr = this.#ctx.pointer;
+    if (this.#paper) {                     // the order is being read: the room breathes, but nothing moves on
+      this.#paper.k = Math.min(1, this.#paper.k + dt * 4);
+      this.#animateFace(dt);
+      this.#animateBody(dt);
+      this.#animateRoom(dt);
+      if (ptr.takeClicks().length && this.#paper.k >= 1) { this.#paper = null; this.#fx('card'); }
+      return;
+    }
     this.#tw.update(dt);
 
     this.#compute = Math.max(0, this.#compute - dt);
@@ -274,17 +320,38 @@ export class RoomScene extends Scene {
     this.#animateBody(dt);
     this.#animateRoom(dt);
     this.#holdHand(dt);
+    this.#holdPrize(dt);
     this.#showForecast();
     for (const p of this.#pops) p.t += dt;
     this.#pops = this.#pops.filter(p => p.t < 1.2);
 
-    const ptr = this.#ctx.pointer;
-    for (const c of ptr.takeClicks()) this.#click(c.x, c.y);
+    for (const c of ptr.takeClicks()) this.#click(c.x, c.y, !!c.touch);
     if (this.#hover) this.#hover.node.glow = [0, 0, 0];
-    this.#hover  = ptr.inside ? this.#hit(ptr.x, ptr.y) : null;
-    this.#hint   = this.#hover?.hint ?? '';
+    this.#hover  = this.#paper ? null : this.#pointed(ptr);
     this.#lifted = this.#hover?.held ?? null;
     if (this.#hover?.act) this.#hover.node.glow = this.#phase === 'shop' ? [0.22, 0.17, 0.08] : [0.10, 0.075, 0.03];
+    // a tag slides out anew for every new thing
+    const shown = this.#shown();
+    if ((shown?.node ?? null) !== this.#tipNode) { this.#tipNode = shown?.node ?? null; this.#tipT = 0; }
+    this.#tipT = Math.min(1, this.#tipT + dt / 0.12);
+  }
+
+  /**
+   * What is pointed at. A mouse points at what is under it. A finger points at what is under it while it
+   * is on the glass, and after that at the thing it touched last (see #click).
+   */
+  #pointed(ptr) {
+    if (!ptr.touch || ptr.down) return ptr.inside ? this.#hit(ptr.x, ptr.y) : null;
+    return this.#focus ? this.#targets().find(tg => tg.node === this.#focus) ?? null : null;
+  }
+
+  /** The thing whose tag is out: what is pointed at — or, with the pointer on nothing, the card you have just won. */
+  #shown() {
+    if (this.#hover) return this.#hover;
+    const e = this.#phase === 'offer' ? this.#opened : null;
+    if (!e) return null;
+    const have = this.#run.deck.filter(c => c.t === e.card.t).length;
+    return { node: e.node, tip: cardTip(e.card, this.#s3.materials, have ? t('foot.have', have) : t('foot.new')) };
   }
 
   render(renderer) {
@@ -313,18 +380,58 @@ export class RoomScene extends Scene {
         const [x, y] = this.#project(this.#shelf[o.cell].t);
         FontRu.plate(renderer, String(o.price), x, y + 3, ...YELLOW);
       }
+      // …and beside the key that swaps the goods, what the next swap costs
+      const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t);
+      FontRu.plate(renderer, String(rerollPrice(this.#rerolls)), kx + 24, ky - 4, ...YELLOW);
+    }
+    if (this.#phase === 'offer') {
+      const ptr = this.#ctx.pointer;
+      for (const b of this.#prizeButtons()) Tip.stub(renderer, b.text, b, { color: b.color, right: b.right, hot: ptr.inside && within(ptr, b) });
     }
     if (this.#phase === 'scrap') {
       const ptr = this.#ctx.pointer;
       for (const b of this.#scrapButtons()) {
-        const hot = b.act && ptr.inside && ptr.x >= b.x && ptr.x < b.x + b.w && ptr.y >= b.y && ptr.y < b.y + b.h;
+        const hot = b.act && ptr.inside && within(ptr, b);
         renderer.fillRect(b.x, b.y, b.w, b.h, ...(hot ? [70, 50, 20, 240] : [20, 22, 30, 235]));
         FontRu.drawText(renderer, b.text, Math.round(b.x + (b.w - FontRu.measure(b.text)) / 2), b.y + 4, ...(b.act ? (hot ? AMBER : GREY) : [90, 94, 104]));
       }
     }
+    // the line at the top: what has just been said — or, while nothing is, what this program does
+    const trait = this.#phase === 'play' && this.#duel.foe.trait;
     if (this.#msgT > 0 && this.#msg) FontRu.plate(renderer, this.#msg, W / 2, 14, ...AMBER);
+    else if (trait) FontRu.plate(renderer, t('status.trait', t('prog.' + this.#duel.foe.id), t('trait.' + trait)), W / 2, 14, ...TRAIT_INK);
     if (this.#phase === 'over' && this.#last) FontRu.plate(renderer, this.#last, W / 2, H - 24, ...GREEN);
-    if (this.#hint) FontRu.plate(renderer, this.#hint, W / 2, H - 11, ...GREY);
+
+    const shown = this.#paper ? null : this.#shown();
+    if (shown) {
+      const press = shown.act && shown.verb ? t(this.#ctx.pointer.touch ? 'tip.tap' : 'tip.click', shown.verb) : undefined;
+      Tip.draw(renderer, { ...shown.tip, foot: shown.tip.foot ?? press }, this.#anchor(shown.node), this.#tipT);
+    }
+    if (this.#paper) Tip.sheet(renderer, this.#orderSheet(), this.#paper.k);
+  }
+
+  /**
+   * The backbuffer rectangle a thing covers, through the camera of the last draw — its tag hangs on it.
+   * A thing too big to hang a tag on (the machine, a rack) gives the spot the pointer is on instead.
+   */
+  #anchor(node) {
+    const ptr = this.#ctx.pointer, spot = { x0: ptr.x - 5, y0: ptr.y - 7, x1: ptr.x + 5, y1: ptr.y + 9 };
+    if (!node.aabb) return spot;
+    const { min, max } = node.aabb;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const [x, y] = this.#project(mat4.transformPoint(node.world, [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]));
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    return x1 - x0 > 90 || y1 - y0 > 90 || !Number.isFinite(x0 + x1 + y0 + y1) ? spot : { x0, y0, x1, y1 };
+  }
+
+  /** The order on the clipboard, typed out: the aim of the quarter, how a turn goes, what a reprimand costs. */
+  #orderSheet() {
+    const run = this.#run, limit = reprimandLimit(this.#save.perks);
+    const lines = t('order.text', SHIFTS, limit).split('|');
+    if (run.reprimands) lines.push('', t('order.now', run.reprimands, limit));
+    return { title: t('order.title'), sub: t('order.sub'), lines, sign: t('order.sign'), foot: t('order.foot') };
   }
 
   destroy() {
@@ -350,7 +457,8 @@ export class RoomScene extends Scene {
       results: [],
     };
     if (dbg.trait) for (const e of this.#run.enemies) e.trait = dbg.trait;
-    const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES).map(m => ({ t: m[1], v: Number(m[2]) }));
+    const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES)
+      .map(m => ({ t: m[1], v: TYPES[m[1]].blank ? 0 : Number(m[2]) }));
     if (forced.length) this.#run.deck = [...forced, ...forced.map(c => ({ ...c }))];     // twice over, so the pile does not run dry
     this.#syncMods();
     this.#syncReprimands();
@@ -373,7 +481,8 @@ export class RoomScene extends Scene {
     this.#syncMods();
     this.#setDisplay('tablo_norm', foeMax);
     this.#setDisplay('tablo_out', hpMax);
-    this.#say(t('say.shiftStart', t('prog.' + foe.id), t('trait.' + (foe.trait ?? 'none'))), 4, 'evm');
+    // said from the queue, not at once: while the order is being read the queue stands still
+    this.#tw.after(0.01, () => this.#say(t('say.shiftStart', t('prog.' + foe.id), t('trait.' + (foe.trait ?? 'none'))), 4, 'evm'));
     this.#startTurn();
   }
 
@@ -383,6 +492,7 @@ export class RoomScene extends Scene {
     this.#phase   = 'busy';
     this.#compute = 0.45;
     this.#frozen  = null;
+    this.#passArmed = false;
     const cards = enemyMove(d.foe, { turn: d.turn++, hpFrac: d.foeHp / d.foeMax });
     // it takes its stance first, then deals the cards out of its mouth onto the tray
     const seen = cards.filter(c => !c.hidden);
@@ -497,6 +607,7 @@ export class RoomScene extends Scene {
     const max = playsPerTurn(this.#run.mods);
     if (this.#program.length >= max) { this.#fx('deny'); return this.#say(t('say.maxCards', max)); }
     this.#program.push(c);
+    this.#passArmed = false;
     this.#fx('card');
     this.#layoutProgram();
   }
@@ -517,7 +628,7 @@ export class RoomScene extends Scene {
   #calc(cards, all) {
     const d = this.#duel;
     const theirs = d.move.map(m => m.card).filter(c => all || !c.hidden);
-    const you = tally(cards, this.#run.mods, d.power), foe = foeTally(theirs, d.foe), ex = resolve(you, foe);
+    const you = tally(cards, this.#run.mods, d.power), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
     return { you, foe, ex, foe0: d.foeHp, hp0: d.hp,
              foe1: settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
              blind: !all && d.move.some(m => m.card.hidden) };
@@ -533,8 +644,11 @@ export class RoomScene extends Scene {
 
   #launch() {
     const d = this.#duel, s3 = this.#s3;
-    if (!this.#program.length) { this.#fx('deny'); return this.#say(t('say.pickFirst')); }
+    // a turn with no cards is a turn too (nothing in the hand is worth playing) — but not by a slip of the hand
+    if (!this.#program.length && !this.#passArmed) { this.#passArmed = true; this.#fx('deny'); return this.#say(t('say.passSure'), 4); }
+    this.#passArmed = false;
     this.#phase = 'busy';
+    this.#say('', 0);
     this.#fx('button');
 
     const btn = s3.node('btn_start');
@@ -548,7 +662,8 @@ export class RoomScene extends Scene {
     const sink = CARD_H * PLAY_SCALE + 0.02;
     mine.forEach((c, i) => {
       this.#hand[c.slot] = null;
-      d.used.push(c.card);
+      // an echo goes back on top of the stack: it is the first card dealt next turn
+      (TYPES[c.card.t].returns ? d.draw : d.used).push(c.card);
       this.#fly(c, this.#readerPose, PLAY_SCALE, 0.22, {
         delay: 0.2 + i * STEP,
         done: () => {
@@ -588,6 +703,11 @@ export class RoomScene extends Scene {
       if (d.hp !== hp0)     this.#pop(signed(d.hp - hp0), this.#above('tablo_out_window'), d.hp < hp0 ? RED : GREEN);
       if (d.foeHp < foe0) { this.#faceTmp = 'hurt'; this.#faceT = 0.9; }
       if (d.hp < hp0)     this.#flash = 0.4;
+      if (out.you.talons) {                              // a job on the side pays on the spot
+        this.#run.talons += out.you.talons;
+        this.#pop(signed(out.you.talons), this.#above('talon_tray'), YELLOW);
+        this.#tw.after(0.36, () => this.#fx('buy'));
+      }
       this.#fx(d.foeHp < foe0 ? 'hit' : d.foeHp > foe0 ? 'foeHeal' : null);
       this.#tw.after(d.foeHp === foe0 ? 0 : 0.18, () => this.#fx(d.hp < hp0 ? 'hurt' : d.hp > hp0 ? 'heal' : null));
       this.#tw.add(0.5, k => {
@@ -641,7 +761,7 @@ export class RoomScene extends Scene {
     const earned = talonsFor(d.hp, run.mods);
     run.talons += earned;
     this.#say(t('say.won', t('prog.' + d.foe.id), earned), 3, 'evm');
-    this.#tw.after(1.6, () => this.#openShop());
+    this.#tw.after(2.0, () => this.#dealPrize());
   }
 
   #shiftLost() {
@@ -674,6 +794,118 @@ export class RoomScene extends Scene {
     this.#last = t('end.gain', gained);
   }
 
+  // ── The prize: three cards face down, each of them yours to take or to leave ──
+
+  /**
+   * A beaten program drops three cards out of its memory onto the tray, face down. All three are yours:
+   * you turn them over one at a time, in whatever order, and each either goes into your deck or back into
+   * the slot it fell out of. With none left face down the night goes on.
+   */
+  #dealPrize() {
+    const s3 = this.#s3, run = this.#run, S = [FOE_SCALE, FOE_SCALE, FOE_SCALE];
+    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks);
+    this.#phase   = 'busy';
+    this.#opened  = null;
+    this.#compute = 0.7;                                   // the dead box shudders as they come out
+    this.#prize   = cards.map((card, i) => {
+      const node = s3.add(`prize_${this.#seq++}`, cardGeom({ ...card, hidden: true }, s3.materials), { t: this.#mouthPos(), r: this.#foePose.r, s: S });
+      node.visible = false;
+      this.#tw.after(i * 0.16, () => { node.t = this.#mouthPos(); node.visible = true; this.#fx('deal'); });
+      this.#tw.move(node, this.#foeAt(i, cards.length, 0, 0), this.#foePose.r, 0.3, { delay: i * 0.16, ease: easeOut });
+      return { card, node, i, of: cards.length, lift: 0 };
+    });
+    this.#tw.after(0.9, () => { this.#phase = 'prize'; this.#say(t('say.prize'), 1e9); });
+  }
+
+  /** The face-down card under the pointer comes up off the tray; the others lie where they fell. */
+  #holdPrize(dt) {
+    if (this.#phase !== 'prize' && this.#phase !== 'offer') return;
+    const k = 1 - Math.exp(-dt * 14);
+    for (const e of this.#prize) {
+      e.lift = lerp(e.lift, this.#phase === 'prize' && this.#hover?.prize === e ? PRIZE_LIFT : 0, k);
+      e.node.t = this.#foeAt(e.i, e.of, 0, e.lift);
+    }
+  }
+
+  /**
+   * Turn a prize card over where it lies: up on its edge with its back to you, down again face up.
+   * `emit` and `shade` are for the face: how much it shines by itself once lifted, and how dark it lies there.
+   */
+  #turnOver(e, delay, emit, shade, done) {
+    const s3 = this.#s3, n = e.of, base = this.#foePose.r;
+    const hop = CARD_W / 2 * FOE_SCALE + 0.01;             // on its edge the card must clear the tray
+    const at = (angle, rest) => {
+      e.node.r = quat.multiply(base, quat.fromAxisAngle([0, 0, 1], angle));
+      e.node.t = this.#foeAt(e.i, n, 0, rest + (hop - rest) * Math.abs(Math.sin(angle)));
+    };
+    this.#tw.add(0.15, k => at(k * Math.PI / 2, e.lift), { delay, ease: linear, done: () => {
+      const back = e.node;
+      e.node = s3.add(`prize_${this.#seq++}`, cardGeom(e.card, s3.materials, { emit }), { t: back.t, r: back.r, s: back.s });
+      e.node.tint = [shade, shade, shade, 0];
+      s3.remove(back);
+      this.#fx('card');
+      this.#tw.add(0.15, k => at((k - 1) * Math.PI / 2, 0), { ease: linear, done });
+    } });
+  }
+
+  /** Turn one over: it comes up to your eyes with its tag out and waits for you to take it or leave it. */
+  #openPrize(e) {
+    const rare = isRare(e.card);
+    this.#phase  = 'busy';
+    this.#prize  = this.#prize.filter(o => o !== e);
+    this.#opened = e;
+    this.#say('', 0);
+    this.#turnOver(e, 0, HAND_GLOW, 1, () => {
+      const to = handPose(this.#camConsole, 0, 1, true), n = e.node, from = { t: [...n.t], r: [...n.r], s: n.s[0] };
+      this.#fx(rare ? 'rare' : 'card');
+      this.#tw.add(0.35, k => {
+        const s = lerp(from.s, to.s[0], k);
+        n.t = lerp3(from.t, to.t, k);
+        n.r = quat.slerp(from.r, to.r, k);
+        n.s = [s, s, s];
+        n.tint = [1, 1, 1, k];
+      }, { ease: easeOut, done: () => {
+        this.#phase = 'offer';
+        this.#say(t(rare ? 'say.prizeRare' : 'say.prizeOpen', cardName(e.card)), 1e9);
+      } });
+    });
+  }
+
+  /** The two stubs beside a card that is held up: leave it on the left, take it on the right. Big enough for a thumb. */
+  #prizeButtons() {
+    const y = H - 70, w = 96, h = 30, gap = 32;
+    return [
+      { x: W / 2 - gap - w, y, w, h, text: t('prize.refuse'), color: STUB_NO, act: () => this.#settlePrize(false) },
+      { x: W / 2 + gap, y, w, h, text: t('prize.take'), color: STUB_YES, right: true, act: () => this.#settlePrize(true) },
+    ];
+  }
+
+  /**
+   * The card that is held up goes into your stack (`take`) or back into the slot it fell out of. Then it is
+   * the turn of whatever still lies face down — and with nothing left, the hatch opens.
+   */
+  #settlePrize(take) {
+    const s3 = this.#s3, e = this.#opened, n = e.node, from = { t: [...n.t], r: [...n.r], s: n.s[0] };
+    const to = take ? { ...this.#deckPose, s: DECK_SCALE } : { t: this.#mouthPos(), r: this.#foePose.r, s: FOE_SCALE };
+    const said = t(take ? 'say.prizeTaken' : 'say.prizeRefused', cardName(e.card)), left = this.#prize.length;
+    this.#phase  = 'busy';
+    this.#opened = null;
+    if (take) this.#run.deck.push(e.card);
+    this.#fx(take ? 'buy' : 'card');
+    this.#say(left ? `${said} ${t('say.prizeLeft', left)}` : said, left ? 1e9 : 2);
+    this.#tw.add(0.3, k => {
+      const s = lerp(from.s, to.s, k);
+      n.t = lerp3(from.t, to.t, k);
+      n.r = quat.slerp(from.r, to.r, k);
+      n.s = [s, s, s];
+      n.tint = [1, 1, 1, 1 - k];
+    }, { done: () => {
+      s3.remove(n);
+      if (left) this.#phase = 'prize';
+      else this.#tw.after(0.3, () => this.#openShop());
+    } });
+  }
+
   // ── The supply manager's hatch ───────────────────────────────────────────
 
   #openShop() {
@@ -700,7 +932,8 @@ export class RoomScene extends Scene {
   #stock(delay) {
     const s3 = this.#s3, m = s3.materials;
     for (const o of this.#offers) s3.remove(o.node);
-    const goods = [...shopOffers(this.#run.mods, this.#save.perks), { kind: 'scrap', price: SCRAP_PRICE }];
+    const run = this.#run;
+    const goods = [...shopOffers(run.mods, this.#save.perks, run.shift + 1, run.deck), { kind: 'scrap', price: SCRAP_PRICE }];
     this.#offers = goods.map((offer, cell) => {
       const slot = this.#shelf[cell];
       let node;
@@ -735,7 +968,7 @@ export class RoomScene extends Scene {
     if (run.talons < offer.price) { this.#fx('deny'); return this.#say(t('shop.noTalons', offer.price)); }
     if (offer.kind === 'card') {
       run.deck.push(offer.card);
-      this.#say(t('shop.toDeck', t('type.' + offer.card.t), offer.card.v));
+      this.#say(t('shop.toDeck', cardName(offer.card)));
     } else {
       if (run.mods.length >= MOD_SLOTS) { this.#fx('deny'); return this.#say(t('shop.noSlots')); }
       run.mods.push(offer.mod.id);
@@ -768,20 +1001,57 @@ export class RoomScene extends Scene {
     this.#marked = null;
     s3.light('L_hand').gain = 1;
     this.#shopLight(0.25);
+    this.#pile = this.#spread(run.deck, cam);
+    this.#say(t('scrap.title'), 1e9);
+  }
 
-    // the deck is fanned out in a grid right in front of you, sorted by kind and value
+  /**
+   * A deck fanned out in a grid right in front of the camera, sorted by kind and value. With `emit` the
+   * cards shine by themselves — at the table no lamp reaches them; at the hatch the hand lamp does.
+   * @returns {{ card: object, node: object, home: number[], lift: number[] }[]}
+   */
+  #spread(deck, cam, emit = 0) {
+    const s3 = this.#s3;
     const fwd = quat.rotate(cam.rot, [0, 0, -1]), right = quat.rotate(cam.rot, [1, 0, 0]), up = quat.rotate(cam.rot, [0, 1, 0]);
     const facing = quat.multiply(cam.rot, quat.fromAxisAngle([1, 0, 0], Math.PI / 2));
-    const cards = [...run.deck].sort((a, b) => PILE_ORDER.indexOf(a.t) - PILE_ORDER.indexOf(b.t) || a.v - b.v);
+    const cards = [...deck].sort((a, b) => PILE_ORDER.indexOf(a.t) - PILE_ORDER.indexOf(b.t) || a.v - b.v);
     const { cols, rows, stepX, stepY, scale } = gridLayout(cards.length, PILE_WIDTH);
-    this.#pile = cards.map((card, i) => {
+    return cards.map((card, i) => {
       const cx = (i % cols - (cols - 1) / 2) * stepX, cy = ((rows - 1) / 2 - Math.floor(i / cols)) * stepY + 0.035;
       const home = [0, 1, 2].map(a => cam.pos[a] + fwd[a] * PILE_DIST + right[a] * cx + up[a] * cy);
-      const node = s3.add(`pile_${this.#seq++}`, cardGeom(card, s3.materials), { t: home, r: facing, s: [scale, scale, scale] });
+      const node = s3.add(`pile_${this.#seq++}`, cardGeom(card, s3.materials, { emit }), { t: home, r: facing, s: [scale, scale, scale] });
       this.#tw.after(i * 0.012, () => this.#fx('deal'));
       return { card, node, home, lift: fwd.map(v => -v * 0.035) };
     });
-    this.#say(t('scrap.title'), 1e9);
+  }
+
+  // ── A look through your own deck, at the table ───────────────────────────
+
+  /** The stack on the table is yours to look through: the whole deck, the cards already played this shift lying dark. */
+  #openDeck() {
+    const d = this.#duel, run = this.#run;
+    this.#phase = 'deck';
+    this.#fx('card');
+    for (const c of this.#inHand()) c.node.visible = false;         // the hand is out of the way meanwhile
+    const gone = d.used.map(c => c.t + c.v);                         // they come back when the stack runs out
+    this.#view = this.#spread(run.deck, this.#camConsole, HAND_GLOW);
+    for (const e of this.#view) {
+      const k = gone.indexOf(e.card.t + e.card.v);
+      if (k < 0) continue;
+      gone.splice(k, 1);
+      e.used = true;
+      e.node.tint = [0.4, 0.4, 0.4, 0.35];
+    }
+    this.#say(t('say.deck', run.deck.length), 1e9);
+  }
+
+  #closeDeck() {
+    for (const e of this.#view) this.#s3.remove(e.node);
+    this.#view = [];
+    for (const c of this.#inHand()) c.node.visible = true;
+    this.#phase = 'play';
+    this.#say('', 0);
+    this.#fx('card');
   }
 
   /** Pull one card of the fan towards you: this is the one that goes. */
@@ -798,7 +1068,7 @@ export class RoomScene extends Scene {
     run.deck.splice(run.deck.indexOf(entry.card), 1);
     run.talons -= SCRAP_PRICE;
     this.#fx('buy');
-    this.#closeScrap(t('shop.scrapped', t('type.' + entry.card.t), entry.card.v, run.deck.length));
+    this.#closeScrap(t('shop.scrapped', cardName(entry.card), run.deck.length));
   }
 
   #closeScrap(line = '') {
@@ -831,71 +1101,123 @@ export class RoomScene extends Scene {
 
   // ── Pointer ──────────────────────────────────────────────────────────────
 
-  /** Everything the pointer can land on right now, with what it says and does. */
+  /**
+   * Everything the pointer can land on right now: the node, its tag, what a press does and how the tag
+   * words that (`verb`). `now` marks a press that is itself no more than a look — a finger's first touch does it.
+   */
   #targets() {
-    const s3 = this.#s3, run = this.#run, d = this.#duel, out = [];
-    const add = (node, hint, act = null) => out.push({ node, hint, act });
+    const s3 = this.#s3, m = s3.materials, run = this.#run, d = this.#duel, out = [];
+    const add = (node, tip, act = null, verb = '') => {
+      const tg = { node, tip: typeof tip === 'string' ? tipOf(tip) : tip, act, verb };
+      out.push(tg);
+      return tg;
+    };
+    const modTip = mod => ({ title: t('mod.' + mod.id), color: printColor(mod.color), text: t(`mod.${mod.id}.desc`) });
 
     if (this.#phase === 'shop') {
       for (const o of this.#offers) {
-        if (o.kind === 'scrap') { add(o.node, t('hint.scrapBin', o.price), () => this.#openScrap()); continue; }
-        const what = o.kind === 'card' ? cardLine(o.card) : t('hint.named', t('mod.' + o.mod.id), t(`mod.${o.mod.id}.desc`));
-        add(o.node, t('hint.price', what, o.price), () => this.#buy(o));
+        if (o.kind === 'scrap') { add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price)); continue; }
+        add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price));
       }
-      add(s3.node('hatch_reroll'), t('hint.reroll', rerollPrice(this.#rerolls)), () => this.#reroll());
-      add(s3.node('hatch_bell'), t('hint.bell'), () => this.#closeShop());
+      add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', rerollPrice(this.#rerolls)));
+      add(s3.node('hatch_bell'), t('hint.bell'), () => this.#closeShop(), t('do.close'));
       return out;
     }
     if (this.#phase === 'scrap') {
-      for (const e of this.#pile) add(e.node, cardLine(e.card), () => this.#mark(e));
+      for (const e of this.#pile) add(e.node, cardTip(e.card, m), () => this.#mark(e)).now = true;
       return out;
     }
+    if (this.#phase === 'deck') {
+      for (const e of this.#view) add(e.node, cardTip(e.card, m, e.used ? t('foot.used') : undefined));
+      return out;
+    }
+    if (this.#phase === 'prize') {
+      for (const e of this.#prize) add(e.node, t('hint.prize'), () => this.#openPrize(e), t('do.open')).prize = e;
+      return out;
+    }
+    if (this.#phase === 'offer') return out;       // the card held up shows its tag by itself (see #shown)
     if (this.#phase !== 'play') return out;
 
+    const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power);
     for (const c of this.#hand) {
       if (!c || !c.node.visible) continue;
-      const chosen = this.#program.includes(c);
-      add(c.node, cardLine(c.card) + (chosen ? t('hint.back') : ''), () => (chosen ? this.#toHand(c) : this.#toProgram(c)));
-      if (!chosen) out[out.length - 1].held = c;
+      const at = prog.indexOf(c), tip = cardTip(c.card, m);
+      if (at >= 0 && c.card.t === 'copy') {              // carbon paper on the table says what it has turned into
+        const kind = read.kinds[at];
+        tip.text += '\n' + (kind ? t('text.copyNow', `${t('type.' + kind)} ${read.worth[at]}`) : t('text.copyNone'));
+      }
+      const tg = add(c.node, tip, () => (at >= 0 ? this.#toHand(c) : this.#toProgram(c)), t(at >= 0 ? 'do.back' : 'do.play'));
+      if (at < 0) tg.held = c;
     }
     const plays = playsPerTurn(run.mods);
     this.#marks.forEach((n, k) => add(n, k < plays ? t('hint.slot', k + 1) : t('hint.slotLocked')));
-    this.#route.forEach((n, k) => {
-      const e = run.enemies[k];
-      add(n, t('hint.route', k + 1, t('prog.' + e.id), t('trait.' + (e.trait ?? 'plain'))));
-    });
+    const program = e => ({ title: `«${t('prog.' + e.id)}»`, text: t('trait.' + (e.trait ?? 'plain')) });
+    this.#route.forEach((n, k) => add(n, { ...program(run.enemies[k]), num: `${k + 1}/${SHIFTS}` }));
     for (const [name, , key] of PROPS) add(s3.node(name), t(key));
-    for (const m of d.move) add(m.node, m.card.hidden ? t('hint.foeHidden') : t('hint.foeCard', cardLine(m.card)));
-    add(s3.node('btn_start'), t('hint.start', playsPerTurn(run.mods)), () => this.#launch());
-    add(s3.node('key_7'), t('hint.discard', d.discards), () => this.#discard());
-    add(s3.node('deck'), t('hint.deck', run.deck.length, d.draw.length, d.used.length));
-    const blind = d.move.some(m => m.card.hidden) ? t('hint.blind') : '';
-    add(s3.node('tablo_norm_window'), t('hint.foeHp', d.foeHp, d.foeMax));
-    add(s3.node('tablo_dnorm_window'), t('hint.foeDelta') + blind);
-    add(s3.node('tablo_out_window'), t('hint.hp', d.hp, d.hpMax));
-    add(s3.node('tablo_dout_window'), t('hint.delta') + blind);
-    const trait = t('hint.face', t('prog.' + d.foe.id), t('trait.' + (d.foe.trait ?? 'plain')));
-    add(s3.node('machine_body'), trait);           // the whole box answers, so nothing behind it shows through
-    add(s3.node('eye_L_well'), trait);
-    add(s3.node('eye_R_well'), trait);
+    for (const mv of d.move) {
+      add(mv.node, mv.card.hidden ? { ...tipOf(t('hint.foeHidden')), foot: t('foot.foe') } : cardTip(mv.card, m, t('foot.foe')));
+    }
+    add(s3.node('btn_start'), t('hint.start', plays), () => this.#launch(), t('do.launch'));
+    add(s3.node('key_7'), { ...tipOf(t('hint.discard', d.discards)), num: d.discards }, () => this.#discard(), t('do.discard'));
+    add(s3.node('deck'), { ...tipOf(t('hint.deck', d.draw.length, d.used.length)), num: run.deck.length }, () => this.#openDeck(), t('do.deck'));
+    add(s3.node('tablo_norm_window'), { ...tipOf(t('hint.foeHp')), num: `${d.foeHp}/${d.foeMax}` });
+    add(s3.node('tablo_dnorm_window'), this.#calcTip(true));
+    add(s3.node('tablo_out_window'), { ...tipOf(t('hint.hp')), num: `${d.hp}/${d.hpMax}` });
+    add(s3.node('tablo_dout_window'), this.#calcTip(false));
+    const face = program(d.foe);
+    add(s3.node('machine_body'), face);            // the whole box answers, so nothing behind it shows through
+    add(s3.node('eye_L_well'), face);
+    add(s3.node('eye_R_well'), face);
     add(s3.node('speaker_plate'), t('hint.mouth'));
     add(s3.node('foe_ledge'), t('hint.tray'));
     add(s3.node('reader_bezel'), t('hint.reader'));
-    add(s3.node('clipboard'), t('hint.reprimands', run.reprimands, reprimandLimit(this.#save.perks)));
-    add(s3.node('talon_tray'), t('hint.talons', run.talons));
+    add(s3.node('clipboard'), { ...tipOf(t('hint.reprimands')), num: `${run.reprimands}/${reprimandLimit(this.#save.perks)}` },
+        () => { this.#paper = { k: 0 }; this.#fx('card'); }, t('do.order'));
+    add(s3.node('talon_tray'), { ...tipOf(t('hint.talons')), num: run.talons });
     this.#toggles.forEach((tg, k) => {
-      const mod = MOD_BY_ID[run.mods[k]];
-      const hint = mod ? t('hint.named', t('mod.' + mod.id), t(`mod.${mod.id}.desc`)) : t('hint.modEmpty');
-      add(tg.nut, hint); add(tg.lamp, hint);
-      if (mod) add(tg.lever, hint);
+      const mod = MOD_BY_ID[run.mods[k]], tip = mod ? modTip(mod) : t('hint.modEmpty');
+      add(tg.nut, tip); add(tg.lamp, tip);
+      if (mod) add(tg.lever, tip);
     });
     return out;
+  }
+
+  /**
+   * The tag of a forecast display: the number it shows, taken apart — whose strike met whose shield and
+   * what else went into it. Here one learns that the cards of a side are counted together, not one against one.
+   */
+  #calcTip(theirs) {
+    const d = this.#duel, b = this.#calc(this.#program.map(c => c.card), false), { you, foe, ex } = b, parts = [];
+    let over;
+    if (theirs) {
+      if (you.atk) parts.push(you.breach ? t('calc.breach', you.atk) : t('calc.hit', you.atk, foe.def, Math.max(0, you.atk - foe.def)));
+      if (you.pierce) parts.push(t('calc.pierce', you.pierce));
+      if (you.counter && foe.atk + foe.pierce > 0) parts.push(t('calc.counter', you.counter));
+      if (you.mirror && Math.min(you.def, foe.atk)) parts.push(t('calc.mirror', Math.min(you.def, foe.atk)));
+      if (you.extra) parts.push(t('calc.combo', you.extra));
+      if (ex.healFoe) parts.push(t('calc.heal', ex.healFoe));
+      over = b.foe0 + ex.healFoe - ex.dmgFoe > d.foeMax;
+    } else {
+      if (you.dodge) parts.push(t('calc.dodge'));
+      else {
+        if (foe.atk) parts.push(t('calc.foeHit', foe.atk, you.def, Math.max(0, foe.atk - you.def)));
+        if (foe.pierce) parts.push(t('calc.pierce', foe.pierce));
+      }
+      if (you.self) parts.push(t('calc.self', you.self));
+      if (ex.healYou) parts.push(t('calc.heal', ex.healYou));
+      over = b.hp0 + ex.healYou - ex.dmgYou > d.hpMax;
+    }
+    if (over) parts.push(t('calc.full'));
+    if (b.blind) parts.push(t('calc.blind'));
+    return { title: t(theirs ? 'calc.foe' : 'calc.you'), num: signed(theirs ? b.foe1 - b.foe0 : b.hp1 - b.hp0),
+             text: parts.length ? parts.join('\n') : t('calc.none') };
   }
 
   /**
    * The target under a backbuffer pixel, or null. Held cards are tested where they rest, not where they
    * are right now: the risen card comes forward over its neighbour, and would otherwise keep the pointer
    * to itself. Only when nothing else is there does the risen card answer for the part that sticks out.
+   * A prize card that has come up off the tray is tested where it lies, for the same reason.
    */
   #hit(x, y) {
     const targets = this.#targets();
@@ -907,6 +1229,11 @@ export class RoomScene extends Scene {
       moved.push({ n, t: n.t, r: n.r, s: n.s });
       Object.assign(n, handPose(this.#camConsole, i, cards.length));
     });
+    if (this.#phase === 'prize') for (const e of this.#prize) {
+      const n = e.node;
+      moved.push({ n, t: n.t, r: n.r, s: n.s });
+      n.t = this.#foeAt(e.i, e.of, 0, 0);
+    }
     s3.updateWorld();
     const node = s3.pick(x, y, this.#cam, targets.map(tg => tg.node));
     for (const m of moved) Object.assign(m.n, { t: m.t, r: m.r, s: m.s });
@@ -917,13 +1244,26 @@ export class RoomScene extends Scene {
     return hit;
   }
 
-  #click(x, y) {
+  /**
+   * A press. A mouse click presses what it is on. A finger's touch of a thing it was not pointing at only
+   * points at it — the tag comes out — and the next touch of the same thing presses it.
+   */
+  #click(x, y, touch = false) {
     if (this.#phase === 'over') return this.#ctx.goto('yard', 'perks');
     if (this.#phase === 'scrap') {
-      const b = this.#scrapButtons().find(k => x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h);
+      const b = this.#scrapButtons().find(k => within({ x, y }, k));
       if (b) return b.act?.();
     }
-    this.#hit(x, y)?.act?.();
+    if (this.#phase === 'offer') return this.#prizeButtons().find(k => within({ x, y }, k))?.act();
+    const hit = this.#hit(x, y);
+    if (touch) {
+      const first = hit && hit.node !== this.#focus;
+      this.#focus = hit?.node ?? null;
+      if (first && !hit.now) return;
+    }
+    if (this.#phase === 'deck')  return hit ? undefined : this.#closeDeck();
+    if (touch && hit?.act && !hit.now) this.#focus = null;       // pressed: the tag has done its job
+    hit?.act?.();
   }
 
   // ── Physical readouts ────────────────────────────────────────────────────
@@ -1117,15 +1457,15 @@ export class RoomScene extends Scene {
       FontRu.plate(renderer, text, centred ? x : x + Math.round(FontRu.measure(text) / 2) + 6, y - 3, ...color);
     };
 
-    // the machine's side
-    const shown = d.move.filter(m => !m.card.hidden), theirs = effective(shown.map(m => m.card));
-    shown.forEach((m, i) => { const plus = theirs[i] - printed(m.card); if (plus) badge(m.node, signed(plus)); });
+    // the machine's side: what its trait adds to a card, and what your interference takes off it
+    const b = this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
+    const shown = d.move.filter(m => !m.card.hidden), theirs = effective(jammed(shown.map(m => m.card), b.you.jam));
+    shown.forEach((m, i) => { const plus = theirs[i] - printed(m.card); if (plus) badge(m.node, signed(plus), plus < 0 ? GREEN : YELLOW); });
     const n = d.move.length, edge = this.#foeAt(n - 1, n, 0, 0);
     note(d.foe.trait === 'armor' ? t('note.shield', 2) : d.foe.trait === 'regen' ? t('note.heal', 2) : '',
          [edge[0] + 0.13, edge[1], edge[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
-    const b = this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
     const mine = reading(prog.map(c => c.card), mods, d.power), always = mods.filter(id => id !== 'first');
     prog.forEach((c, i) => {
       const worth = mine.worth[i];
@@ -1143,7 +1483,9 @@ export class RoomScene extends Scene {
     const extras = [
       mods.includes('ground') && t('note.shield', 1), mods.includes('kettle') && t('note.heal', 1),
       b.you.extra && t('note.combo', b.you.extra), b.you.mirror && back && t('note.mirror', back),
-      b.you.power && t('note.amp', b.you.power),
+      b.you.power && t('note.amp', b.you.power), b.you.breach && t('note.breach'), b.you.dodge && t('note.dodge'),
+      b.you.self && t('note.self', b.you.self), b.you.talons && t('note.talons', b.you.talons),
+      b.ex.healYou > 0 && b.hp0 + b.ex.healYou - b.ex.dmgYou > d.hpMax && t('note.full'),   // a rest above the brim is a rest wasted
     ].filter(Boolean).join(' ');
     note(extras, this.#above('reader_bezel'), YELLOW, true);       // over the reader, between your row and hers
   }

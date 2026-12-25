@@ -3,6 +3,9 @@
  * printed in the corner. Letters are colours: # the kind's own colour, + its light shade, - its dark shade,
  * o ink, w white, g grey metal, y amber, . nothing.
  *
+ * The last six kinds are the rare ones: they are printed on black stock, where o is gold and g is a
+ * lighter grey (see CardMesh.js), so their pictures are drawn light on dark.
+ *
  * art/build_room.py reads the block between the two markers to draw its preview samples —
  * keep that block valid JSON.
  */
@@ -127,7 +130,79 @@ export const CARD_ART = /*json*/{
       "##.##.##.##.",
       "##.##.##.##.",
       "##.##.##.##.",
-      "............"]
+      "............"],
+    "crowbar": [
+      ".......####.",
+      "......######",
+      ".....+##..##",
+      "....+##...##",
+      "...+##....##",
+      "..+##......#",
+      ".+##........",
+      "+##.........",
+      "###.........",
+      "####........",
+      ".###........"],
+    "smoke": [
+      "..gg........",
+      "...gg.......",
+      "....gg......",
+      "...gg.......",
+      "..gg........",
+      "...gg.......",
+      "............",
+      "yywwwwwww###",
+      "yywwwwwww###",
+      "yywwwwwww###",
+      "............"],
+    "overload": [
+      "#....##....#",
+      ".#...##...#.",
+      "..#.####.#..",
+      "...######...",
+      "..###yy###..",
+      "####ywwy####",
+      "..###yy###..",
+      "...######...",
+      "..#.####.#..",
+      ".#...##...#.",
+      "#....##....#"],
+    "echo": [
+      ".........--.",
+      "..........--",
+      "......##..--",
+      "...+...##.--",
+      "ww..++.##.--",
+      "ww..++.##.--",
+      "ww..++.##.--",
+      "...+...##.--",
+      "......##..--",
+      "..........--",
+      ".........--."],
+    "jam": [
+      "oooooooooooo",
+      "o#.##.#..#.o",
+      "o.#..##.#.#o",
+      "o##.#..#.#.o",
+      "o.#.##.#..#o",
+      "o#..#.##.#.o",
+      "o.##..#.#.#o",
+      "o#.#.#..##.o",
+      "oooooooooooo",
+      "....oooo....",
+      "..oooooooo.."],
+    "moonlight": [
+      "....####....",
+      "..########..",
+      ".##++++++##.",
+      ".#+++--+++#.",
+      "##++---+++##",
+      "##+++--+++##",
+      "##+++--+++##",
+      ".#+++--+++#.",
+      ".##+----+##.",
+      "..########..",
+      "....####...."]
   },
   "hidden": [
     "...wwwwww...",

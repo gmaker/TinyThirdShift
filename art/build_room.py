@@ -605,11 +605,49 @@ for k, w in enumerate((0.12, 0.2, 0.08)):
     box(f'hatch_sign_word_{k}', (0.004, w, 0.04), (HX - 0.022, y + w / 2, 1.72), 'paper')
     y += w + 0.03
 box('hatch_bulb', (0.05, 0.05, 0.05), (HX - 0.06, OY, 1.95), 'bulb').visible_shadow = False
-# справа от окошка: звонок (закрыть) и под ним кнопка замены товара
-box('hatch_bell_plate', (0.02, 0.09, 0.09), (HX - 0.01, -1.08, 1.30), 'chrome')
-cyl('hatch_bell', 0.024, 0.03, (HX - 0.03, -1.08, 1.30), 'btn_red', rot=AX_X, verts=8)
-box('hatch_reroll_plate', (0.02, 0.09, 0.09), (HX - 0.01, -1.08, 1.13), 'chrome')
-cyl('hatch_reroll', 0.024, 0.03, (HX - 0.03, -1.08, 1.13), 'suit_y', rot=AX_X, verts=8)
+# справа от окошка две клавиши со значками: сверху «заменить товар» (две стрелки навстречу),
+# под ней «готово» (галочка) — закрыть окошко и идти дальше. Имена клавиш — контракт с игрой:
+# hatch_reroll и hatch_bell (на месте галочки раньше был звонок).
+def wall_key(name, y, z, cap, ink, art, size=0.13):
+    """Клавиша на правой стене: хромовая рамка, колпачок `name` (на него жмут) и значок из клеточек.
+    Строки `art` идут сверху вниз, '#' — закрашенная клеточка; на экране «право» — это -Y."""
+    rows, cols = len(art), len(art[0])
+    px = size * 0.8 / max(rows, cols)
+    box(name + '_plate', (0.02, size + 0.03, size + 0.03), (HX - 0.01, y, z), 'chrome')
+    box(name, (0.03, size, size), (HX - 0.035, y, z), cap)
+    for r, row in enumerate(art):
+        c = 0
+        while c < cols:
+            if row[c] != '#':
+                c += 1
+                continue
+            e = c
+            while e < cols and row[e] == '#':
+                e += 1
+            box(f'{name}_icon_{r}_{c}', (0.006, (e - c) * px, px),
+                (HX - 0.052, y + (cols / 2 - (c + e) / 2) * px, z + (rows / 2 - r - 0.5) * px), ink)
+            c = e
+
+wall_key('hatch_reroll', -1.12, 1.37, 'suit_y', 'ink', (
+    '..#......',
+    '.##......',
+    '########.',
+    '.##......',
+    '..#...#..',
+    '......##.',
+    '.########',
+    '......##.',
+    '......#..'))
+wall_key('hatch_bell', -1.12, 1.17, 'suit_g', 'paper', (
+    '........#',
+    '.......##',
+    '......###',
+    '#....###.',
+    '##..###..',
+    '######...',
+    '.####....',
+    '..##.....',
+    '.........'))
 
 # образцы материалов, которые игра назначает сама: в glb попадает только то, что на чём-то надето
 for k, key in enumerate(('lamp_off', 'lamp_amber', 'lamp_green', 'lamp_red', 'seg_on', 'seg_off', 'chrome', 'metal',

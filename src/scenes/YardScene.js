@@ -5,8 +5,9 @@ import { W, H }     from '../gfx/Renderer.js';
 import { mat4, quat, lerp3 } from '../math/m4.js';
 import { easeInOut } from '../game/Tween.js';
 import { Save }     from '../game/Save.js';
-import { PERKS, perkPrice } from '../game/Rules.js';
+import { PERKS, perkPrice, maxHp, startTalons, discardsPerShift } from '../game/Rules.js';
 import { t, LANGS, getLang, setLang } from '../i18n/I18n.js';
+import { Tip, printColor } from '../gfx/Tip.js';
 
 const FLAKES   = 420;
 const WALK_SEC = 3.6;
@@ -16,7 +17,36 @@ const DOOR_ROT = [0, 0, 0, 1];
 
 /** The panel the personnel office and the settings are drawn on. */
 const PANEL = { x: 18, y: 30, w: 284, h: 196 };
-const ROW_Y = 52, ROW_H = 15;
+const ROW_Y = 49, ROW_H = 12;
+/** Under the list of perks lies a slip of paper that says what the one pointed at gives (see Tip.slip). */
+export const PERK_SLIP = { x: PANEL.x + 6, y: 149, w: PANEL.w - 12, h: 56 };
+
+/** The perks that come down to a number: what that number is with the levels in `perks`. */
+const PERK_FIGURE = {
+  tough: perks => maxHp([], perks),
+  blat:  perks => startTalons(perks),
+  pack:  perks => discardsPerShift([], perks),
+};
+
+/**
+ * What a perk's slip says: its name and the level you hold; what it gives — where that is a number, the
+ * number as it is now and as the next level would make it; and at the bottom, what the next level takes.
+ * @param {object} perk       an entry of PERKS
+ * @param {object} perks      the levels you hold, by perk id
+ * @param {number} seniority  what you have to spend
+ * @param {boolean} [touch]   a finger presses twice, and the slip says so
+ * @returns {import('../gfx/Tip.js').TipData}
+ */
+export function perkSlip(perk, perks, seniority, touch = false) {
+  const level = perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, perks);
+  const figure = PERK_FIGURE[perk.id], at = l => figure({ ...perks, [perk.id]: l });
+  const figures = !figure ? '' : '\n' + (maxed ? t('perks.nowMax', at(level)) : t('perks.now', at(level), at(level + 1)));
+  return {
+    title: t('perk.' + perk.id), num: t('perks.level', level, perk.max), color: printColor(perk.color),
+    text: t(`perk.${perk.id}.desc`) + figures,
+    foot: maxed ? t('perks.owned') : seniority < price ? t('perks.poor', price, seniority) : t(touch ? 'tip.tap' : 'tip.click', t('perks.do', price)),
+  };
+}
 
 const TITLE = [255, 214, 150], AMBER = [255, 190, 90], LIGHT = [225, 228, 240], DIM = [120, 124, 136];
 const GREEN = [150, 240, 170], RED = [255, 120, 100];
@@ -38,6 +68,7 @@ export class YardScene extends Scene {
   /** @type {import('../game/Save.js').SaveData} */ #save;
   #note = ''; #noteT = 0;
   #resetArmed = false;
+  #looked = null;      // the perk a finger touched last: the first touch brings up its slip, the second buys it
 
   /** @param {'main'|'perks'|'settings'} [screen]  which menu screen to open on */
   constructor(ctx, screen = 'main') {
@@ -86,8 +117,11 @@ export class YardScene extends Scene {
     const clicks = ptr.takeClicks(), key = ptr.consumeKey();
     if (this.#walk < 0) {
       for (const c of clicks) {
-        const it = this.#items().find(i => i.act && inside(i, c.x, c.y));
-        if (!it) continue;
+        const it = this.#items().find(i => inside(i, c.x, c.y));
+        // a finger cannot hover over a row to read what the perk does, so its first touch only brings up the slip
+        const first = c.touch && it?.kind === 'perk' && this.#looked !== it.perk.id;
+        this.#looked = it?.kind === 'perk' ? it.perk.id : null;
+        if (first || !it?.act) continue;
         this.#ctx.sfx?.[it.kind === 'perk' ? 'buy' : 'tick']();
         it.act();
       }
@@ -149,14 +183,13 @@ export class YardScene extends Scene {
     } else if (this.#screen === 'perks') {
       PERKS.forEach((perk, i) => {
         const level = s.perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, s.perks);
-        const poor = s.seniority < price, desc = t(`perk.${perk.id}.desc`);
+        const poor = s.seniority < price;
         items.push({
-          kind: 'perk', x: PANEL.x + 6, y: ROW_Y + i * ROW_H, w: PANEL.w - 12, h: ROW_H - 2, perk, level, maxed, price, poor,
-          hint: maxed ? t('perks.owned', desc) : poor ? t('perks.poor', desc, price) : t('perks.buy', desc, price),
+          kind: 'perk', x: PANEL.x + 6, y: ROW_Y + i * ROW_H, w: PANEL.w - 12, h: ROW_H - 1, perk, level, maxed, price, poor,
           act: maxed || poor ? null : () => this.#buy(perk, price),
         });
       });
-      button(t('menu.back'), 206, () => this.#open('main'));
+      button(t('menu.back'), 209, () => this.#open('main'));
     } else {
       const lang = LANGS.find(l => l.id === getLang()) ?? LANGS[0];
       button(t('settings.lang', lang.name), 66, () => this.#nextLang(), 210);
@@ -220,7 +253,9 @@ export class YardScene extends Scene {
     if (this.#screen === 'perks') {
       const purse = t('perks.seniority', s.seniority);
       FontRu.drawText(renderer, purse, PANEL.x + PANEL.w - 8 - FontRu.measure(purse), PANEL.y + 5, ...TITLE);
-      centred(hover?.hint ?? t('perks.about'), 180, hover?.hint ? LIGHT : DIM);
+      // the slip under the list: the perk pointed at, or — with the pointer elsewhere — what all this is for
+      Tip.slip(renderer, hover?.kind === 'perk' ? perkSlip(hover.perk, s.perks, s.seniority, ptr.touch)
+        : { title: t('perks.aboutTitle'), text: t('perks.about'), foot: t(ptr.touch ? 'perks.touch' : 'perks.hover') }, PERK_SLIP);
     }
     if (this.#screen === 'settings' && this.#noteT > 0) centred(this.#note, 156, GREEN);
 
@@ -233,16 +268,17 @@ export class YardScene extends Scene {
         FontRu.drawText(renderer, it.text, Math.round(it.x + (it.w - FontRu.measure(it.text)) / 2), it.y + 4, ...color);
         continue;
       }
-      // a perk row: name, a pip per level, and the price of the next one
+      // a perk row: its colour (the slip's strip has the same), name, a pip per level, and the price of the next one
       if (it === hover) renderer.fillRect(it.x, it.y, it.w, it.h, ...(it.act ? [70, 50, 20, 235] : [28, 30, 38, 235]));
+      renderer.fillRect(it.x, it.y, 3, it.h, ...printColor(it.perk.color), 255);
       const color = it.maxed ? GREEN : it.poor ? DIM : LIGHT;
-      FontRu.drawText(renderer, t('perk.' + it.perk.id), it.x + 4, it.y + 3, ...color);
+      FontRu.drawText(renderer, t('perk.' + it.perk.id), it.x + 8, it.y + 2, ...color);
       for (let k = 0; k < it.perk.max; k++) {
         const px = it.x + 150 + k * 9, on = k < it.level;
-        renderer.fillRect(px, it.y + 3, 7, 7, ...(on ? [150, 240, 170, 255] : [50, 54, 64, 255]));
+        renderer.fillRect(px, it.y + 2, 7, 7, ...(on ? [150, 240, 170, 255] : [50, 54, 64, 255]));
       }
       const price = it.maxed ? t('perks.max') : String(it.price);
-      FontRu.drawText(renderer, price, it.x + it.w - 6 - FontRu.measure(price), it.y + 3, ...(it.maxed ? GREEN : it.poor ? DIM : AMBER));
+      FontRu.drawText(renderer, price, it.x + it.w - 6 - FontRu.measure(price), it.y + 2, ...(it.maxed ? GREEN : it.poor ? DIM : AMBER));
     }
   }
 }
