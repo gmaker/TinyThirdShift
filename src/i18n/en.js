@@ -109,6 +109,23 @@ export const en = {
   'hint.mouth': 'LOUDSPEAKER. THE MACHINE TALKS THROUGH IT.',
   'hint.talons': 'SUPPLY COUPONS: {0}',
   'hint.modEmpty': 'EMPTY SLOT FOR A MODULE FROM SUPPLY',
+  'hint.tray': 'ITS TRAY: WHAT THE MACHINE PLAYS THIS TURN',
+  'hint.slot': 'PLACE {0}: CARDS PLAY LEFT TO RIGHT',
+  'hint.slotLocked': 'LOCKED: NEEDS AN EXTRA HAND FROM SUPPLY',
+  'hint.route': '{0}. «{1}»: {2}',
+
+  // the room: things that just stand there
+  'prop.lamp': 'THE LAMP. WORKS LONGER HOURS THAN ANYONE',
+  'prop.phone': 'DIRECT LINE. IT ONLY RINGS FROM THERE TO HERE',
+  'prop.tea': 'TEA. WENT COLD LAST QUARTER',
+  'prop.ashtray': 'NO SMOKING. THE ASHTRAY IS ON THE INVENTORY',
+  'prop.pennant': 'PENNANT «BEST SHIFT». AWARDED TO THE MACHINE',
+  'prop.carafe': 'CARAFE. WATER CHANGED UNDER THE LAST DIRECTOR',
+  'prop.abacus': 'ABACUS. BACKUP COMPUTER IN CASE OF AN AUDIT',
+  'prop.ficus': 'FICUS. THE ONLY ONE HERE WHO IS GROWING',
+  'prop.rack': 'TAPE STORE. REMEMBERS ALL YOUR MISTAKES',
+  'prop.plan': 'PLAN CHART. OVERFULFILLED. WITHOUT YOU',
+  'prop.fuse': 'FUSE BOX. HANDS OFF OR YOU ARE FIRED',
 
   // main menu
   'title': 'THE THIRD SHIFT',

@@ -1,73 +1,128 @@
 import { GeomBuilder } from '../gfx/Geom.js';
-import { FontRu }      from '../gfx/FontRu.js';
+import { quat }        from '../math/m4.js';
 import { TYPES, printed } from './Rules.js';
+import { CARD_ART }    from './CardArt.js';
 
 /**
- * Card geometry. A card keeps the punch-card blank (cut corner, coloured stripe), but its face is
- * just two things, both big: a symbol for what the card does and a number for how much.
- * Colour repeats the symbol, so the type reads even at a few pixels.
+ * Cards: their geometry and the layouts they are held in.
  *
- * Local frame matches the cards exported in room.glb: the card lies in the XZ plane facing +Y with its
- * top edge towards -Z, so any pose taken from the scene (hand slot, reader, deck) fits as is.
+ * A card is upright, 15 x 21 "pixels". A dark outline goes all the way round, so cards that overlap never
+ * run into each other; a strip in the colour of its kind runs down the left edge and the number sits in
+ * the top left corner — both stay visible when the next card of the hand lies over this one. The rest is
+ * a 12 x 11 picture of what the card does.
+ *
+ * Local frame matches the markers exported in room.glb: the card lies in the XZ plane facing +Y with its
+ * top edge towards -Z, so any pose taken from the scene (deck, reader, tray, slot) fits as is.
+ * Geometry is built at its real size; make a card bigger with the node's scale.
  */
-const CW = 0.187, CH = 0.10;
-/** One "pixel" of the face artwork, in metres (about two screen pixels in the hand). */
-const PX = 0.009;
-/** Two-digit values are drawn with a slightly smaller pixel so both digits fit. */
-const PX_SMALL = 0.0075;
+export const CARD_W = 0.125, CARD_H = 0.175;
+export const ICON = CARD_ART.pictures;
 
-/** 7×7 symbols, top row first. */
-export const ICON = {
-  atk:     ['...##..', '..##...', '.##....', '.#####.', '....##.', '...##..', '..##...'],   // lightning
-  def:     ['#######', '#######', '#######', '#######', '.#####.', '..###..', '...#...'],   // shield
-  heal:    ['..###..', '..###..', '#######', '#######', '#######', '..###..', '..###..'],   // cross
-  gear:    ['...#...', '..###..', '.#####.', '#######', '..###..', '..###..', '..###..'],   // arrow up: boosts the next card
-  pierce:  ['...#...', '....#..', '.....#.', '#######', '.....#.', '....#..', '...#...'],   // arrow going through
-  counter: ['#.....#', '##...##', '.##.##.', '..###..', '.##.##.', '##...##', '#.....#'],   // crossed blades
-  drain:   ['...#...', '...#...', '..###..', '.#####.', '#######', '#######', '.#####.'],   // drop
-  copy:    ['..#####', '..#...#', '#####.#', '#...#.#', '#...###', '#...#..', '#####..'],   // two sheets, one over the other
-  ram:     ['#######', '#######', '#######', '..###..', '..###..', '..###..', '..###..'],   // sledgehammer
-  amp:     ['......#', '......#', '....#.#', '....#.#', '..#.#.#', '..#.#.#', '#.#.#.#'],   // bars climbing
-};
-const HIDDEN_TONE = [0.12, 0.12, 0.14];
+/** One "pixel" of the face, in metres, and the row the picture starts on. */
+const U = CARD_W / 15, PICTURE_Y = 7.25;
+const WHITE = [0.86, 0.84, 0.76], GREY = [0.30, 0.32, 0.34], AMBER = [0.80, 0.36, 0.05];
+const BACK = [0.07, 0.10, 0.13];
+/** A card that shines by itself shines like something under the table lamp: warm. */
+const WARM = [1.12, 0.86, 0.58];
+
+/** The colours the letters of a picture stand for, for one kind of card. */
+function palette(tone, ink) {
+  return {
+    '#': tone, '+': tone.map(v => v + (1 - v) * 0.45), '-': tone.map(v => v * 0.5),
+    o: ink, w: WHITE, g: GREY, y: AMBER,
+  };
+}
 
 /**
- * @param {import('./Rules.js').Card} card  a card with `hidden` shows a question mark instead of its face
+ * @param {import('./Rules.js').Card} card  a card with `hidden` lies face down with a question mark on its back
  * @param {Record<string, {color: number[]}>} mats  materials from room.glb (card, ink, suit_*)
- * @param {number} [scale=1]  the machine's cards are printed larger
+ * @param {{ emit?: number }} [opts]  `emit` makes the card shine by itself (0..1 of its colours) — for cards
+ *        held in front of the camera, away from the lamp; a node's tint alpha turns it up and down
  * @returns {import('../gfx/Gltf.js').Geom}
  */
-export function cardGeom(card, mats, scale = 1) {
+export function cardGeom(card, mats, { emit = 0 } = {}) {
   const type = TYPES[card.t];
   const paper = mats.card.color, ink = mats.ink.color;
-  const tone = card.hidden ? HIDDEN_TONE : (type.color ?? mats['suit_' + type.suit].color);
-  const g = new GeomBuilder(), c = 0.014, w = CW / 2, h = CH / 2, z = 0.0006;
-  /** Card-local (x, y up the card, z out of the face) → glTF local. */
-  const P = (x, y, lift = 0) => [x * scale, lift * scale, -y * scale];
-  const q = (x0, y0, x1, y1, col) => g.quad(P(x0, y0, z), P(x1, y0, z), P(x1, y1, z), P(x0, y1, z), col);
-  const top = h - 0.021;                                           // artwork hangs below the stripe
-  const glyph = (ch, x0, col, px = PX) => FontRu.rows(ch).forEach((bits, r) => {
-    for (let k = 0; k < 5; k++) {
-      if (bits & (16 >> k)) q(x0 + k * px, top - (r + 1) * px, x0 + (k + 1) * px, top - r * px, col);
+  const tone = type.color ?? mats['suit_' + type.suit].color;
+  const g = new GeomBuilder();
+  /** Face pixels (x from the left edge, y down from the top) → glTF local. */
+  const P = (x, y, lift) => [(x - 7.5) * U, lift, (y - 10.5) * U];
+  const glow = col => col.map((v, a) => v * emit * WARM[a]);
+  const rect = (x0, y0, x1, y1, col, lift = 0.0006) =>
+    g.quad(P(x0, y1, lift), P(x1, y1, lift), P(x1, y0, lift), P(x0, y0, lift), col, glow(col));
+  /** The sheet with clipped corners, `inset` pixels in from the card's edge. */
+  const sheet = (inset, col, lift) => {
+    const a = inset, b = 15 - inset, c = inset, d = 21 - inset, k = 1.2 - inset * 0.4;
+    g.poly([[a + k, d], [b - k, d], [b, d - k], [b, c + k], [b - k, c], [a + k, c], [a, c + k], [a, d - k]].map(([x, y]) => P(x, y, lift)),
+           col, glow(col));
+  };
+  /** Runs of one colour become one quad. With `shade` the whole picture is drawn in that colour instead. */
+  const picture = (rows, colours, x0, y0, shade = null, lift = 0.0006) => rows.forEach((row, r) => {
+    for (let k = 0; k < row.length; k++) {
+      if (row[k] === '.') continue;
+      let end = k + 1;
+      while (end < row.length && (shade ? row[end] !== '.' : row[end] === row[k])) end++;
+      rect(x0 + k, y0 + r, x0 + end, y0 + r + 1, shade ?? colours[row[k]], lift);
+      k = end - 1;
     }
   });
 
-  g.poly([P(-w, -h), P(w, -h), P(w, h), P(-w + c, h), P(-w, h - c)], paper);   // blank with the cut corner
-  q(-w + c + 0.004, h - 0.014, w, h - 0.002, tone);                           // type stripe
-
+  sheet(0, ink, 0);                                      // the outline is the whole card in ink…
   if (card.hidden) {
-    glyph('?', -2.5 * PX, ink);
+    sheet(0.55, BACK, 0.0003);
+    for (let k = 0; k < 6; k++) rect(2, 1.5 + k * 3.25, 13, 2 + k * 3.25, BACK.map(v => v * 1.9));   // ruled like a blank form
+    picture(CARD_ART.hidden, palette(tone, ink), 1.5, 5);
     return g.build();
   }
+  sheet(0.55, paper, 0.0003);                            // …with the paper laid over it
+  rect(0.55, 1.4, 1.6, 19.6, tone);                      // the strip of its kind down the left edge
+  rect(2, 20, 14, 20.45, tone);
 
-  ICON[card.t].forEach((row, r) => [...row].forEach((bit, col) => {           // symbol, left half
-    if (bit !== '#') return;
-    const x = -w + 0.020 + col * PX;
-    q(x, top - (r + 1) * PX, x + PX, top - r * PX, tone);
-  }));
-
-  const digits = String(printed(card));                                       // value, right half
-  if (digits.length === 1) glyph(digits, 0.022, ink);
-  else [...digits].forEach((d, i) => glyph(d, 0.004 + i * 6 * PX_SMALL, ink, PX_SMALL));
+  const digits = String(printed(card));
+  [...digits].forEach((ch, i) => {
+    const bits = CARD_ART.digits[ch];
+    for (let b = 0; b < 15; b++) {
+      if (bits[b] === '1') rect(2.25 + i * 4 + b % 3, 1.5 + (b / 3 | 0), 3.25 + i * 4 + b % 3, 2.5 + (b / 3 | 0), ink);
+    }
+  });
+  rect(2.25 + digits.length * 4, 1.5, 14, 2.4, tone);    // a tab of the same colour beside the number
+  picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * 0.42), 0.00045);   // its shadow lifts the picture off the paper
+  picture(ICON[card.t], palette(tone, ink), 2, PICTURE_Y);
   return g.build();
+}
+
+// ── Layouts ──────────────────────────────────────────────────────────────────
+
+/**
+ * The hand is held up in front of the camera, large, the way you hold cards: `dist` metres from the eye,
+ * each card `scale` times its real size, neighbours `step` apart and turned by `fan` radians, the outer
+ * ones sagging by `sag`, all of them `drop` below the centre of the view: the number and the whole picture
+ * are on the screen, the bottom edge is not. The card under the pointer straightens, rises by `lift` and
+ * comes `near` metres closer, clear of its neighbours and of the hint line at the bottom of the screen.
+ */
+export const HAND = { dist: 0.5, scale: 1.0, step: 0.084, drop: 0.219, fan: 0.05, sag: 0.002, tilt: 0.16, lift: 0.05, near: 0.02 };
+
+/**
+ * Where the i-th of n held cards is. Each card lies over the one to its left.
+ * @param {{ pos: number[], rot: number[] }} cam
+ * @returns {{ t: number[], r: number[], s: number[] }}
+ */
+export function handPose(cam, i, n, lifted = false) {
+  const k = i - (n - 1) / 2;
+  const local = [k * HAND.step, -HAND.drop - k * k * HAND.sag + (lifted ? HAND.lift : 0),
+                 -(HAND.dist - i * 0.004 - (lifted ? HAND.near : 0))];
+  const off = quat.rotate(cam.rot, local);
+  const turn = quat.multiply(quat.fromAxisAngle([0, 0, 1], lifted ? 0 : -k * HAND.fan), quat.fromAxisAngle([1, 0, 0], Math.PI / 2 - HAND.tilt));
+  return { t: [cam.pos[0] + off[0], cam.pos[1] + off[1], cam.pos[2] + off[2]], r: quat.multiply(cam.rot, turn),
+           s: [HAND.scale, HAND.scale, HAND.scale] };
+}
+
+/**
+ * A whole deck laid out in a grid `width` metres wide (for picking a card to write off).
+ * @returns {{ cols: number, rows: number, stepX: number, stepY: number, scale: number }}
+ */
+export function gridLayout(n, width) {
+  const cols = n <= 16 ? 8 : n <= 27 ? 9 : 10, rows = Math.ceil(n / cols);
+  const stepX = width / cols, scale = stepX * 0.9 / CARD_W;
+  return { cols, rows, stepX, stepY: CARD_H * scale * 1.1, scale };
 }

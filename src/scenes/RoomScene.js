@@ -5,7 +5,7 @@ import { GeomBuilder } from '../gfx/Geom.js';
 import { W, H }        from '../gfx/Renderer.js';
 import { mat4, quat, lerp, lerp3 } from '../math/m4.js';
 import { Tweens, easeOut, linear } from '../game/Tween.js';
-import { cardGeom }    from '../game/CardMesh.js';
+import { cardGeom, handPose, gridLayout, CARD_W, CARD_H } from '../game/CardMesh.js';
 import { Save }        from '../game/Save.js';
 import { t }           from '../i18n/I18n.js';
 import {
@@ -15,13 +15,17 @@ import {
 } from '../game/Rules.js';
 
 /** Nodes that move, blink or change material at runtime (everything else is baked into one mesh). */
-const DYNAMIC = /^(machine$|hand_card_|reader_card$|deck_top$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_)/;
+const DYNAMIC = /^(machine$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_|play_mark_\d|route_lamp_\d|rack_reel_|rack_lamp_)/;
 
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgecd', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd', '-': 'g' };
 
-/** Your cards lie flat on the table and are a quarter larger than the punch-card blank; the machine's are larger still. */
-const HAND_SCALE = 1.25, PROGRAM_STEP = 0.25;
-const FOE_SCALE = 1.5, FOE_STEP = 0.30;
+/**
+ * How much bigger than life a card is in its place on the table, on the machine's tray and in the stack.
+ * In the hand it is held in front of the camera (see HAND in CardMesh.js) and shines by itself, HAND_GLOW
+ * of its colours — the lamp does not reach that far.
+ */
+const PLAY_SCALE = 1.6, FOE_SCALE = 1.75, FOE_STEP = 0.24, DECK_SCALE = 1.45;
+const HAND_GLOW = 0.78;
 
 /** The machine's face: brows tilt (radians, left brow; the right one mirrors) and lift (metres), pupils change colour. */
 const MOODS = {
@@ -67,7 +71,7 @@ const PERSONAS = {
 };
 
 /** Cards on the shelves behind the shutter are shown large; goods stand where the scene's shelf_slot_N markers say. */
-const SHELF_CARD = 1.5;
+const SHELF_CARD = 1.25;
 /** The deck fanned out for a write-off: how far from your eyes, how wide, and the order of kinds. */
 const PILE_DIST = 0.62, PILE_WIDTH = 0.96;
 const PILE_ORDER = ['atk', 'pierce', 'drain', 'ram', 'counter', 'amp', 'def', 'heal', 'gear', 'copy'];
@@ -97,6 +101,17 @@ function scrapBin(m) {
     .build();
 }
 
+/** Things that only stand there: the node to point at, how generous its bounds are, and the line it gets. */
+const PROPS = [
+  ['glamp_shade', 0.02, 'prop.lamp'], ['phone_body', 0.03, 'prop.phone'], ['tea_holder', 0.03, 'prop.tea'],
+  ['ashtray', 0.02, 'prop.ashtray'], ['pennant', 0.02, 'prop.pennant'], ['carafe', 0.02, 'prop.carafe'],
+  ['abacus_frame_l', 0.09, 'prop.abacus'], ['ficus_tub', 0.1, 'prop.ficus'], ['rack_L', 0, 'prop.rack'], ['rack_R', 0, 'prop.rack'],
+  ['plan_sheet', 0, 'prop.plan'], ['fuse_box', 0, 'prop.fuse'],
+];
+
+/** Dust hangs in the cone of the table lamp: a box of air over the table (x, up, towards you), the lamp and how wide it shines. */
+const DUST = { n: 44, min: [-0.95, 0.86, -0.55], max: [0.95, 1.80, 0.55], lamp: [0, 2.1, 0.18], spread: 0.80 };
+
 const signed = n => (n > 0 ? '+' : '') + n;
 const cardName = c => `${t('type.' + c.t)} ${c.v}`;
 const cardLine = c => t('hint.card', t('type.' + c.t), c.v, t('text.' + c.t, c.v));
@@ -115,7 +130,12 @@ export class RoomScene extends Scene {
   #time = 0;
 
   #cam; #camConsole; #camShop; #atConsole = true;
-  #handPose = []; #deckPose; #readerPose; #readerDown; #programPose;
+  #deckPose; #readerPose; #readerDown; #slotPose = [];
+  #marks = [];              // the stencilled places for your cards; the ones not bought yet are dim
+  #route = [];              // eight lamps on the left panel: the shifts of this quarter
+  #reels = []; #rackLamps = []; #beacon;
+  #dust = []; #smokeAt; #steamAt;
+  #lifted = null;           // the held card under the pointer: it rises out of the hand
   #foePose; #foeUp; #foeOut;
   #btnRest; #toggles = []; #slats = [];
   #eyes = []; #brows = []; #pupils = []; #wells = []; #mouth = [];
@@ -125,9 +145,9 @@ export class RoomScene extends Scene {
   #stance = 'idle'; #at = { z: 0, lean: 0, y: 0 };
 
   /** @type {import('../game/Save.js').SaveData} */ #save;
-  #run;                     // { quarter, enemies, shift, reprimands, talons, mods: string[], deck: Card[], wins }
+  #run;                     // { quarter, enemies, shift, reprimands, talons, mods: string[], deck: Card[], wins, results: ('won'|'lost')[] }
   #duel;                    // { foe, foeHp, foeMax, hp, hpMax, discards, size, turn, draw: Card[], used: Card[], move: {card, node}[] }
-  #hand = [];               // { card, slot, node } | null per slot; a chosen card keeps its slot reserved
+  #hand = [];               // { card, slot, node, held, token } | null per slot; `held` is false while it waits in the stack
   #program = [];
   #offers = [];             // what stands on the shelves behind the shutter, each with its cell and node
   #shelf = [];              // poses of the four cells
@@ -166,20 +186,15 @@ export class RoomScene extends Scene {
     this.#camShop    = s3.camera('Cam_shop');
     this.#cam        = { ...this.#camConsole };
 
-    // The exported sample cards and slot markers only say where things go.
-    for (let i = 0; i < HAND_SIZE; i++) {
-      const n = s3.node(`hand_card_${i}`);
-      this.#handPose.push({ t: [...n.t], r: [...n.r] });
-      n.visible = false;
-    }
+    // Markers in the scene say where things go; the hand is not among them — it is held up to the camera.
     this.#deckPose    = s3.pose('deck_top');
-    this.#programPose = s3.pose('program_slot');
+    this.#slotPose    = [0, 1, 2, 3].map(k => s3.pose(`play_slot_${k}`));
+    this.#marks       = [0, 1, 2, 3].map(k => s3.node(`play_mark_${k}`));
     this.#readerPose  = s3.pose('reader_card');
     this.#readerDown  = quat.rotate(this.#readerPose.r, [0, 0, 1]);
     this.#foePose     = s3.pose('foe_slot');
     this.#foeUp       = quat.rotate(this.#foePose.r, [0, 0, -1]);      // towards the card's top edge
     this.#foeOut      = quat.rotate(this.#foePose.r, [0, 1, 0]);       // out of the tray's surface
-    s3.node('deck_top').visible = s3.node('reader_card').visible = false;
 
     // The face.
     for (const side of ['L', 'R']) {
@@ -207,6 +222,20 @@ export class RoomScene extends Scene {
       lever.visible = false;
       this.#toggles.push({ lever, lamp: s3.node(`toggle_lamp_${k}`), nut });
     }
+    // The room around the table: the quarter's route on the left panel, the racks in the dark, the dust.
+    this.#route     = [...Array(SHIFTS).keys()].map(k => s3.node(`route_lamp_${k}`));
+    this.#reels     = s3.nodesWith('rack_reel_').filter(n => /^rack_reel_[LR]_\d$/.test(n.name)).map(node => ({ node, r0: [...node.r] }));
+    this.#rackLamps = s3.nodesWith('rack_lamp_');
+    this.#beacon    = s3.node('machine_beacon');
+    this.#smokeAt   = s3.pose('fx_smoke').t;
+    this.#steamAt   = s3.pose('fx_steam').t;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    this.#dust = Array.from({ length: DUST.n }, () => ({
+      p: [0, 1, 2].map(a => rnd(DUST.min[a], DUST.max[a])), v: [rnd(-0.012, 0.012), rnd(-0.010, 0.004), rnd(-0.010, 0.010)], ph: rnd(0, 6.3),
+    }));
+    for (const [name, pad] of PROPS) s3.node(name).pickPad = pad;
+    for (const n of this.#route) n.pickPad = 0.012;
+
     this.#slats   = s3.nodesWith('hatch_slat_');
     this.#shelf   = [0, 1, 2, 3].map(k => s3.pose(`shelf_slot_${k}`));
     this.#btnRest = [...s3.node('btn_start').t];
@@ -243,6 +272,8 @@ export class RoomScene extends Scene {
     this.#talkT   = Math.max(0, this.#talkT - dt);
     this.#animateFace(dt);
     this.#animateBody(dt);
+    this.#animateRoom(dt);
+    this.#holdHand(dt);
     this.#showForecast();
     for (const p of this.#pops) p.t += dt;
     this.#pops = this.#pops.filter(p => p.t < 1.2);
@@ -250,8 +281,9 @@ export class RoomScene extends Scene {
     const ptr = this.#ctx.pointer;
     for (const c of ptr.takeClicks()) this.#click(c.x, c.y);
     if (this.#hover) this.#hover.node.glow = [0, 0, 0];
-    this.#hover = ptr.inside ? this.#hit(ptr.x, ptr.y) : null;
-    this.#hint  = this.#hover?.hint ?? '';
+    this.#hover  = ptr.inside ? this.#hit(ptr.x, ptr.y) : null;
+    this.#hint   = this.#hover?.hint ?? '';
+    this.#lifted = this.#hover?.held ?? null;
     if (this.#hover?.act) this.#hover.node.glow = this.#phase === 'shop' ? [0.22, 0.17, 0.08] : [0.10, 0.075, 0.03];
   }
 
@@ -267,6 +299,7 @@ export class RoomScene extends Scene {
     FontRu.drawText(renderer, this.#status(), 3, 2, ...GREY);
 
     if (this.#atConsole) {
+      this.#drawAir(renderer);
       this.#drawBadges(renderer);
       for (const p of this.#pops) {
         const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);
@@ -314,6 +347,7 @@ export class RoomScene extends Scene {
     this.#run = {
       quarter: s.quarter, enemies: makeEnemies(s.quarter), shift: Math.min(SHIFTS, dbg.shift || 1) - 1,
       reprimands: 0, wins: 0, talons: startTalons(s.perks), mods: startMods(s.perks), deck: starterDeck(s.perks),
+      results: [],
     };
     if (dbg.trait) for (const e of this.#run.enemies) e.trait = dbg.trait;
     const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES).map(m => ({ t: m[1], v: Number(m[2]) }));
@@ -335,6 +369,8 @@ export class RoomScene extends Scene {
     this.#last    = '';
     this.#face    = 'calm';
     this.#wheelIn(foe.id);
+    this.#syncRoute();
+    this.#syncMods();
     this.#setDisplay('tablo_norm', foeMax);
     this.#setDisplay('tablo_out', hpMax);
     this.#say(t('say.shiftStart', t('prog.' + foe.id), t('trait.' + (foe.trait ?? 'none'))), 4, 'evm');
@@ -356,7 +392,7 @@ export class RoomScene extends Scene {
       this.#stance = hits && guards ? 'mixed' : hits ? 'attack' : guards ? 'defend' : seen.some(c => c.t === 'heal') ? 'heal' : 'idle';
     });
     d.move = cards.map((card, i) => {
-      const node = s3.add(`foe_${this.#seq++}`, cardGeom(card, s3.materials, FOE_SCALE), { t: this.#mouthPos(), r: this.#foePose.r });
+      const node = s3.add(`foe_${this.#seq++}`, cardGeom(card, s3.materials), { t: this.#mouthPos(), r: this.#foePose.r, s: [FOE_SCALE, FOE_SCALE, FOE_SCALE] });
       node.visible = false;
       this.#tw.after(0.75 + i * 0.16, () => { node.t = this.#mouthPos(); node.visible = true; this.#fx('deal'); });
       this.#tw.move(node, this.#foeAt(i, cards.length, 0, 0), this.#foePose.r, 0.3, { delay: 0.75 + i * 0.16, ease: easeOut });
@@ -391,27 +427,69 @@ export class RoomScene extends Scene {
 
   /** Deal into every empty hand slot (reshuffling the played cards when the stack runs out), then call `done`. */
   #refill(done) {
-    const d = this.#duel;
+    const d = this.#duel, s3 = this.#s3;
     let delay = 0.1;
     for (let slot = 0; slot < d.size; slot++) {
       if (this.#hand[slot]) continue;
       if (!d.draw.length) d.draw = shuffle(d.used.splice(0));
       if (!d.draw.length) break;
-      const c = { card: d.draw.pop(), slot, node: null };
-      c.node = this.#s3.add(`card_${this.#seq++}`, cardGeom(c.card, this.#s3.materials, HAND_SCALE), this.#deckPose);
-      this.#hand[slot] = c;
-      const p = this.#handPose[slot];
-      this.#tw.move(c.node, p.t, p.r, 0.28, { delay, ease: easeOut });
-      this.#tw.after(delay, () => this.#fx('deal'));
+      // the card waits on the stack, face lit only by the lamp; once dealt, #holdHand flies it up to the others
+      const card = d.draw.pop();
+      const node = s3.add(`card_${this.#seq++}`, cardGeom(card, s3.materials, { emit: HAND_GLOW }),
+                          { ...this.#deckPose, s: [DECK_SCALE, DECK_SCALE, DECK_SCALE] });
+      const c = this.#hand[slot] = { card, slot, node, held: false, token: 0 };
+      node.tint    = [1, 1, 1, 0];
+      node.visible = false;
+      this.#tw.after(delay, () => { node.visible = true; c.held = true; this.#fx('deal'); });
       delay += 0.09;
     }
     this.#tw.after(Math.max(delay + 0.3, 1.0), done);
   }
 
+  /** The cards still in your hand, left to right. */
+  #inHand() {
+    return this.#hand.filter(c => c && !this.#program.includes(c));
+  }
+
+  /**
+   * Every frame the held cards ease towards their places in the hand: the fan closes up when a card
+   * leaves it and opens when one comes back, and the card under the pointer rises clear of the others.
+   */
+  #holdHand(dt) {
+    const cards = this.#inHand(), cam = this.#camConsole, k = 1 - Math.exp(-dt * 13);
+    cards.forEach((c, i) => {
+      if (!c.held) return;
+      const to = handPose(cam, i, cards.length, c === this.#lifted && this.#phase === 'play'), n = c.node;
+      n.t = lerp3(n.t, to.t, k);
+      n.r = quat.slerp(n.r, to.r, k);
+      n.s = lerp3(n.s, to.s, k);
+      n.tint = [1, 1, 1, lerp(n.tint[3], 1, k)];
+    });
+  }
+
+  /**
+   * Send a card of yours somewhere on the table: there it is `scale` times life size and lit by the lamp
+   * alone. A later flight of the same card takes over from an earlier one.
+   */
+  #fly(c, pose, scale, dur, opts = {}) {
+    const node = c.node, token = ++c.token;
+    let from = null;
+    this.#tw.add(dur, k => {
+      if (c.token !== token) return;
+      from ??= { t: [...node.t], r: [...node.r], s: node.s[0], a: node.tint[3] };
+      const s = lerp(from.s, scale, k);
+      node.t = lerp3(from.t, pose.t, k);
+      node.r = quat.slerp(from.r, pose.r, k);
+      node.s = [s, s, s];
+      node.tint = [1, 1, 1, lerp(from.a, 0, k)];
+    }, { ...opts, done: () => { if (c.token === token) opts.done?.(); } });
+  }
+
+  /** The chosen cards lie in the numbered places, in the order they will be played. */
   #layoutProgram() {
-    const n = this.#program.length, p = this.#programPose;
     this.#program.forEach((c, i) => {
-      this.#tw.move(c.node, [p.t[0] + (i - (n - 1) / 2) * PROGRAM_STEP, p.t[1], p.t[2]], p.r, 0.16, { ease: easeOut });
+      c.held = false;
+      this.#fly(c, this.#slotPose[i], PLAY_SCALE, 0.18, { ease: easeOut });
     });
   }
 
@@ -426,8 +504,8 @@ export class RoomScene extends Scene {
   #toHand(c) {
     this.#program.splice(this.#program.indexOf(c), 1);
     this.#fx('card');
-    const p = this.#handPose[c.slot];
-    this.#tw.move(c.node, p.t, p.r, 0.16, { ease: easeOut });
+    c.token++;                 // whatever flight it was on is over
+    c.held = true;
     this.#layoutProgram();
   }
 
@@ -466,16 +544,17 @@ export class RoomScene extends Scene {
     this.#frozen = this.#calc(played, false);        // the displays hold this turn's numbers until the next one
     const STEP = 0.36, FOE_FIRE = 0.34, n = d.move.length;
 
-    // your cards stand up and drop into the reader one by one
+    // your cards leave their places one by one, stand up over the reader and drop into it
+    const sink = CARD_H * PLAY_SCALE + 0.02;
     mine.forEach((c, i) => {
       this.#hand[c.slot] = null;
       d.used.push(c.card);
-      this.#tw.move(c.node, this.#readerPose.t, this.#readerPose.r, 0.22, {
+      this.#fly(c, this.#readerPose, PLAY_SCALE, 0.22, {
         delay: 0.2 + i * STEP,
         done: () => {
           this.#fx('feed');
           const from = [...c.node.t], dn = this.#readerDown;
-          this.#tw.add(0.14, k => { c.node.t = [from[0] + dn[0] * 0.16 * k, from[1] + dn[1] * 0.16 * k, from[2] + dn[2] * 0.16 * k]; },
+          this.#tw.add(0.16, k => { c.node.t = [from[0] + dn[0] * sink * k, from[1] + dn[1] * sink * k, from[2] + dn[2] * sink * k]; },
                        { done: () => s3.remove(c.node) });
         },
       });
@@ -488,7 +567,7 @@ export class RoomScene extends Scene {
         this.#tw.after(t1 - 0.18, () => {
           s3.remove(m.node);
           m.card = { ...m.card, hidden: false };
-          m.node = s3.add(`foe_${this.#seq++}`, cardGeom(m.card, s3.materials, FOE_SCALE), { t: this.#foeAt(i, n, 0, 0), r: this.#foePose.r });
+          m.node = s3.add(`foe_${this.#seq++}`, cardGeom(m.card, s3.materials), { t: this.#foeAt(i, n, 0, 0), r: this.#foePose.r, s: [FOE_SCALE, FOE_SCALE, FOE_SCALE] });
           this.#frozen = out;
         });
       }
@@ -536,21 +615,24 @@ export class RoomScene extends Scene {
     for (const c of this.#program.splice(0)) {
       this.#hand[c.slot] = null;
       d.used.push(c.card);
-      this.#tw.move(c.node, [c.node.t[0] - 1.6, c.node.t[1] + 0.05, c.node.t[2] + 0.2], c.node.r, 0.3,
-                    { done: () => this.#s3.remove(c.node) });
+      this.#fly(c, { t: [c.node.t[0] - 1.6, c.node.t[1] + 0.05, c.node.t[2] + 0.2], r: c.node.r }, PLAY_SCALE, 0.3,
+                { done: () => this.#s3.remove(c.node) });
     }
     this.#tw.after(0.3, () => this.#refill(() => { this.#phase = 'play'; }));
   }
 
   #clearCards() {
-    for (const c of this.#hand) if (c) this.#s3.remove(c.node);
+    for (const c of this.#hand) if (c) { c.token++; this.#s3.remove(c.node); }
     this.#hand    = Array(HAND_SIZE).fill(null);
     this.#program = [];
+    this.#lifted  = null;
   }
 
   #shiftWon() {
     const run = this.#run, d = this.#duel;
     run.wins++;
+    run.results[run.shift] = 'won';
+    this.#syncRoute();
     this.#frozen = null;
     this.#clearCards();
     this.#face   = 'dead';
@@ -565,6 +647,8 @@ export class RoomScene extends Scene {
   #shiftLost() {
     const run = this.#run, limit = reprimandLimit(this.#save.perks);
     run.reprimands++;
+    run.results[run.shift] = 'lost';
+    this.#syncRoute();
     this.#frozen = null;
     this.#syncReprimands();
     this.#clearCards();
@@ -621,9 +705,10 @@ export class RoomScene extends Scene {
       const slot = this.#shelf[cell];
       let node;
       if (offer.kind === 'card') {
-        const up = quat.rotate(slot.r, [0, 0, -1]), h = 0.05 * SHELF_CARD + 0.004;     // a card stands on its bottom edge
-        node = s3.add(`offer_${this.#seq++}`, cardGeom(offer.card, m, SHELF_CARD),
-                      { t: [slot.t[0] + up[0] * h, slot.t[1] + up[1] * h, slot.t[2] + up[2] * h], r: slot.r });
+        const up = quat.rotate(slot.r, [0, 0, -1]), h = CARD_H / 2 * SHELF_CARD + 0.004;   // a card stands on its bottom edge
+        node = s3.add(`offer_${this.#seq++}`, cardGeom(offer.card, m),
+                      { t: [slot.t[0] + up[0] * h, slot.t[1] + up[1] * h, slot.t[2] + up[2] * h], r: slot.r,
+                        s: [SHELF_CARD, SHELF_CARD, SHELF_CARD] });
       } else {
         node = s3.add(`offer_${this.#seq++}`, offer.kind === 'mod' ? moduleBox(offer.mod.color, m) : scrapBin(m), slot);
       }
@@ -688,12 +773,11 @@ export class RoomScene extends Scene {
     const fwd = quat.rotate(cam.rot, [0, 0, -1]), right = quat.rotate(cam.rot, [1, 0, 0]), up = quat.rotate(cam.rot, [0, 1, 0]);
     const facing = quat.multiply(cam.rot, quat.fromAxisAngle([1, 0, 0], Math.PI / 2));
     const cards = [...run.deck].sort((a, b) => PILE_ORDER.indexOf(a.t) - PILE_ORDER.indexOf(b.t) || a.v - b.v);
-    const cols = cards.length <= 18 ? 6 : cards.length <= 28 ? 7 : 8, rows = Math.ceil(cards.length / cols);
-    const stepX = PILE_WIDTH / cols, scale = stepX * 0.92 / 0.187, stepY = 0.10 * scale * 1.14;
+    const { cols, rows, stepX, stepY, scale } = gridLayout(cards.length, PILE_WIDTH);
     this.#pile = cards.map((card, i) => {
       const cx = (i % cols - (cols - 1) / 2) * stepX, cy = ((rows - 1) / 2 - Math.floor(i / cols)) * stepY + 0.035;
       const home = [0, 1, 2].map(a => cam.pos[a] + fwd[a] * PILE_DIST + right[a] * cx + up[a] * cy);
-      const node = s3.add(`pile_${this.#seq++}`, cardGeom(card, s3.materials, scale), { t: home, r: facing });
+      const node = s3.add(`pile_${this.#seq++}`, cardGeom(card, s3.materials), { t: home, r: facing, s: [scale, scale, scale] });
       this.#tw.after(i * 0.012, () => this.#fx('deal'));
       return { card, node, home, lift: fwd.map(v => -v * 0.035) };
     });
@@ -769,10 +853,18 @@ export class RoomScene extends Scene {
     if (this.#phase !== 'play') return out;
 
     for (const c of this.#hand) {
-      if (!c) continue;
+      if (!c || !c.node.visible) continue;
       const chosen = this.#program.includes(c);
       add(c.node, cardLine(c.card) + (chosen ? t('hint.back') : ''), () => (chosen ? this.#toHand(c) : this.#toProgram(c)));
+      if (!chosen) out[out.length - 1].held = c;
     }
+    const plays = playsPerTurn(run.mods);
+    this.#marks.forEach((n, k) => add(n, k < plays ? t('hint.slot', k + 1) : t('hint.slotLocked')));
+    this.#route.forEach((n, k) => {
+      const e = run.enemies[k];
+      add(n, t('hint.route', k + 1, t('prog.' + e.id), t('trait.' + (e.trait ?? 'plain'))));
+    });
+    for (const [name, , key] of PROPS) add(s3.node(name), t(key));
     for (const m of d.move) add(m.node, m.card.hidden ? t('hint.foeHidden') : t('hint.foeCard', cardLine(m.card)));
     add(s3.node('btn_start'), t('hint.start', playsPerTurn(run.mods)), () => this.#launch());
     add(s3.node('key_7'), t('hint.discard', d.discards), () => this.#discard());
@@ -783,9 +875,11 @@ export class RoomScene extends Scene {
     add(s3.node('tablo_out_window'), t('hint.hp', d.hp, d.hpMax));
     add(s3.node('tablo_dout_window'), t('hint.delta') + blind);
     const trait = t('hint.face', t('prog.' + d.foe.id), t('trait.' + (d.foe.trait ?? 'plain')));
+    add(s3.node('machine_body'), trait);           // the whole box answers, so nothing behind it shows through
     add(s3.node('eye_L_well'), trait);
     add(s3.node('eye_R_well'), trait);
     add(s3.node('speaker_plate'), t('hint.mouth'));
+    add(s3.node('foe_ledge'), t('hint.tray'));
     add(s3.node('reader_bezel'), t('hint.reader'));
     add(s3.node('clipboard'), t('hint.reprimands', run.reprimands, reprimandLimit(this.#save.perks)));
     add(s3.node('talon_tray'), t('hint.talons', run.talons));
@@ -798,13 +892,29 @@ export class RoomScene extends Scene {
     return out;
   }
 
-  /** The target under a backbuffer pixel, or null. */
+  /**
+   * The target under a backbuffer pixel, or null. Held cards are tested where they rest, not where they
+   * are right now: the risen card comes forward over its neighbour, and would otherwise keep the pointer
+   * to itself. Only when nothing else is there does the risen card answer for the part that sticks out.
+   */
   #hit(x, y) {
     const targets = this.#targets();
     if (!targets.length) return null;
-    this.#s3.updateWorld();
-    const node = this.#s3.pick(x, y, this.#cam, targets.map(tg => tg.node));
-    return targets.find(tg => tg.node === node) ?? null;
+    const s3 = this.#s3, cards = this.#inHand(), moved = [];
+    cards.forEach((c, i) => {
+      if (!c.held) return;
+      const n = c.node;
+      moved.push({ n, t: n.t, r: n.r, s: n.s });
+      Object.assign(n, handPose(this.#camConsole, i, cards.length));
+    });
+    s3.updateWorld();
+    const node = s3.pick(x, y, this.#cam, targets.map(tg => tg.node));
+    for (const m of moved) Object.assign(m.n, { t: m.t, r: m.r, s: m.s });
+    s3.updateWorld();
+    const hit = targets.find(tg => tg.node === node) ?? null;
+    const risen = this.#lifted && targets.find(tg => tg.held === this.#lifted);
+    if (risen && !hit?.held && s3.pick(x, y, this.#cam, [risen.node])) return risen;
+    return hit;
   }
 
   #click(x, y) {
@@ -914,6 +1024,47 @@ export class RoomScene extends Scene {
       tg.lamp.override = on ? m.lamp_green : m.lamp_off;
       tg.nut.override  = on ? m.chrome : m.metal;
     });
+    // a place for a card is lit only if you may play that many
+    const plays = playsPerTurn(this.#run.mods);
+    this.#marks.forEach((n, k) => { n.tint = k < plays ? [1, 1, 1, 1] : [0.22, 0.24, 0.22, 1]; });
+  }
+
+  /** The route of the quarter: green for a shift won, red for one lost, the current one blinks (see #animateRoom). */
+  #syncRoute() {
+    const m = this.#s3.materials, run = this.#run;
+    this.#route.forEach((n, k) => {
+      n.override = run.results[k] === 'won' ? m.lamp_green : run.results[k] === 'lost' ? m.lamp_red : m.lamp_off;
+    });
+  }
+
+  /**
+   * What goes on around the table whatever you do: the racks in the dark turn their reels and blink, the
+   * beacon on the machine pulses, the lamp of the shift you are in blinks on the route, dust drifts in the light.
+   */
+  #animateRoom(dt) {
+    const m = this.#s3.materials, time = this.#time, run = this.#run;
+    const speed = this.#compute > 0 ? 6 : 0.7;
+    this.#reels.forEach((e, i) => {
+      e.a = (e.a ?? i) + dt * speed * (i % 2 ? -1 : 1);
+      e.node.r = quat.multiply(e.r0, quat.fromAxisAngle([0, 1, 0], e.a));
+    });
+    const colours = [m.lamp_amber, m.lamp_green, m.lamp_amber, m.lamp_red];
+    this.#rackLamps.forEach((n, i) => {
+      const h = Math.sin(i * 91.7 + Math.floor(time * (0.6 + (i % 5) * 0.35)) * 47.3) * 43758.5453;
+      n.override = h - Math.floor(h) > 0.5 ? colours[i % 4] : m.lamp_off;
+    });
+    this.#beacon.override = Math.sin(time * 2.2) > 0.2 ? m.lamp_red : m.lamp_off;
+    const now = this.#route[run.shift];
+    if (now && !run.results[run.shift]) now.override = time % 1 < 0.6 ? m.lamp_amber : m.lamp_off;
+
+    for (const d of this.#dust) {
+      for (let a = 0; a < 3; a++) {
+        d.p[a] += d.v[a] * dt;
+        const span = DUST.max[a] - DUST.min[a];
+        if (d.p[a] < DUST.min[a]) d.p[a] += span;
+        if (d.p[a] > DUST.max[a]) d.p[a] -= span;
+      }
+    }
   }
 
   /** Reprimands pile up on the clipboard. */
@@ -924,43 +1075,69 @@ export class RoomScene extends Scene {
   // ── Overlay helpers ──────────────────────────────────────────────────────
 
   /**
+   * Dust in the lamp's cone, smoke from the ashtray and steam over the tea: single pixels, drawn before any
+   * text. They stay out of the bottom of the screen, where your hand is.
+   */
+  #drawAir(renderer) {
+    const time = this.#time, floor = H - 66;
+    for (const d of this.#dust) {
+      const below = DUST.lamp[1] - d.p[1], off = Math.hypot(d.p[0] - DUST.lamp[0], d.p[2] - DUST.lamp[2]);
+      const lit = 1 - off / (below * DUST.spread);                  // 1 on the lamp's axis, 0 at the edge of its cone
+      if (lit <= 0) continue;
+      const [x, y] = this.#project(d.p);
+      if (y >= floor || y < 12) continue;
+      const a = Math.min(1, lit * 1.6) * (0.55 + 0.45 * Math.sin(time * 1.7 + d.ph));
+      renderer.setPixel(x, y, 255, 214, 150, Math.round(a * 105));
+    }
+    const wisp = (from, n, height, sway, rgb, alpha, speed) => {
+      for (let i = 0; i < n; i++) {
+        const k = (time * speed + i / n) % 1;
+        const [x, y] = this.#project([from[0] + Math.sin(time * 1.3 + k * 7 + i) * sway * k, from[1] + k * height, from[2] + Math.cos(time * 0.9 + k * 5) * sway * k * 0.5]);
+        if (y < floor && y >= 12) renderer.setPixel(x, y, ...rgb, Math.round(alpha * (1 - k) * (0.4 + 0.6 * Math.min(1, k * 6))));
+      }
+    };
+    wisp(this.#smokeAt, 12, 0.30, 0.035, [176, 186, 198], 150, 0.16);
+    wisp(this.#steamAt, 6, 0.13, 0.018, [230, 226, 210], 110, 0.22);
+  }
+
+  /**
    * What the printed number does not show: «+2» above the corner of every card that is worth more than it
    * says, and a note beside each row of cards for bonuses that belong to no card (traits, modules).
    */
   #drawBadges(renderer) {
     if (this.#phase !== 'play') return;
     const d = this.#duel, mods = this.#run.mods, prog = this.#program;
-    const badge = (node, scale, text, color = YELLOW) => {
-      const [x, y] = this.#project(mat4.transformPoint(node.world, [0.075 * scale, 0, -0.05 * scale]));
-      FontRu.plate(renderer, text, x, y - 9, ...color);
+    const badge = (node, text, color = YELLOW) => {
+      const [x, y] = this.#project(mat4.transformPoint(node.world, [CARD_W * 0.30, 0, -CARD_H / 2]));
+      FontRu.plate(renderer, text, x, Math.max(13, y - 9), ...color);
     };
-    const note = (text, p, color) => {
+    const note = (text, p, color, centred = false) => {
       if (!text) return;
       const [x, y] = this.#project(p);
-      FontRu.plate(renderer, text, x + Math.round(FontRu.measure(text) / 2) + 6, y - 3, ...color);
+      FontRu.plate(renderer, text, centred ? x : x + Math.round(FontRu.measure(text) / 2) + 6, y - 3, ...color);
     };
 
     // the machine's side
     const shown = d.move.filter(m => !m.card.hidden), theirs = effective(shown.map(m => m.card));
-    shown.forEach((m, i) => { const plus = theirs[i] - printed(m.card); if (plus) badge(m.node, FOE_SCALE, signed(plus)); });
+    shown.forEach((m, i) => { const plus = theirs[i] - printed(m.card); if (plus) badge(m.node, signed(plus)); });
     const n = d.move.length, edge = this.#foeAt(n - 1, n, 0, 0);
     note(d.foe.trait === 'armor' ? t('note.shield', 2) : d.foe.trait === 'regen' ? t('note.heal', 2) : '',
-         [edge[0] + 0.14, edge[1], edge[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
+         [edge[0] + 0.13, edge[1], edge[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
     const b = this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
     const mine = reading(prog.map(c => c.card), mods, d.power), always = mods.filter(id => id !== 'first');
     prog.forEach((c, i) => {
       const worth = mine.worth[i];
-      if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, HAND_SCALE, '=0', RED);
+      if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, '=0', RED);
       // carbon paper shows what it has turned into: the kind is the card before it, the number is here
-      if (c.card.t === 'copy') return badge(c.node, HAND_SCALE, '=' + worth, worth ? YELLOW : RED);
-      if (worth !== c.card.v) badge(c.node, HAND_SCALE, signed(worth - c.card.v));
+      if (c.card.t === 'copy') return badge(c.node, '=' + worth, worth ? YELLOW : RED);
+      if (worth !== c.card.v) badge(c.node, signed(worth - c.card.v));
     });
-    for (const c of this.#hand) {
-      if (!c || prog.includes(c) || c.card.t === 'copy') continue;
+    for (const c of this.#inHand()) {
+      if (!c.held || c.card.t === 'copy') continue;
       const plus = effective([c.card], always, d.power)[0] - c.card.v;
-      if (plus) badge(c.node, HAND_SCALE, signed(plus));
+      if (plus) badge(c.node, signed(plus));
     }
     const back = Math.min(b.you.def, b.foe.atk);
     const extras = [
@@ -968,8 +1145,7 @@ export class RoomScene extends Scene {
       b.you.extra && t('note.combo', b.you.extra), b.you.mirror && back && t('note.mirror', back),
       b.you.power && t('note.amp', b.you.power),
     ].filter(Boolean).join(' ');
-    const p = this.#programPose.t;
-    note(extras, [p[0] + Math.max(0, prog.length - 1) / 2 * PROGRAM_STEP + 0.12, p[1], p[2]], YELLOW);
+    note(extras, this.#above('reader_bezel'), YELLOW, true);       // over the reader, between your row and hers
   }
 
   /** World point → backbuffer pixel, through the camera of the last draw. */

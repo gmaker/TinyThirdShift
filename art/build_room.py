@@ -4,20 +4,21 @@
 Создаёт рядом: room.blend, room.glb, preview_room_320.png / _x3.png,
                preview_room_shop_320.png / _x3.png
 
-Игрок сидит за столом перед пультом ЭВМ. Единицы — метры, Z вверх, игрок смотрит по +Y.
-Весь интерфейс — предметы:
-  рука        hand_card_N на подставке (5 перфокарт)
-  колода      deck
-  считыватель reader_* на наклонной панели пульта (узел 'slope')
-  пуск        btn_start
-  норма/итог  табло tablo_norm_* и tablo_out_* (семисегментные, каждый сегмент — объект)
-  лента       tape_* из печатающего устройства
-  выговоры    reprimand_N на доске за пультом
-  улучшения   тумблеры toggle_N на планке слева (6 мест, 2 занято)
-  начальник   динамик speaker_* с лампой вызова
-  завхоз      окошко hatch_* на правой стене (камера Cam_shop)
+Игрок нависает над игорным столом, напротив в темноте — ЭВМ. Единицы — метры, Z вверх, игрок смотрит по +Y.
+Весь интерфейс — предметы на столе:
+  места хода    play_slot_N (куда ложится карта) и разметка play_mark_N на сукне
+  лоток ЭВМ     foe_ledge, центр ряда её карт — foe_slot
+  считыватель   reader_*; reader_card — где карта стоит перед щелью
+  колода        deck, верх стопки — deck_top
+  пуск / сброс  btn_start, key_7
+  табло         справа: tablo_* (семисегментные, каждый сегмент — объект)
+  пульт слева   маршрут квартала route_lamp_N и тумблеры модулей toggle_N
+  выговоры      reprimand_N на планшете
+  завхоз        окошко hatch_* на правой стене (камера Cam_shop)
+Рука игрока в сцене не лежит: игра держит её перед камерой (src/game/CardMesh.js, handPose).
+Лица карт игра рисует сама; для превью этот скрипт читает те же рисунки из src/game/CardArt.js.
 """
-import bpy, bmesh, math, os, random
+import bpy, bmesh, math, os, random, json, re
 import numpy as np
 from mathutils import Vector, Matrix
 
@@ -78,6 +79,14 @@ for key, rgb, *e in [
     ('shutter', (0.17, 0.22, 0.17)), ('tea', (0.40, 0.13, 0.02)),
     ('shade', (0.03, 0.14, 0.08)), ('bulb', (1.0, 0.72, 0.36), 6.0),
     ('snow', (0.62, 0.68, 0.80)), ('door', (0.18, 0.11, 0.06)),
+    ('stencil', (0.27, 0.42, 0.24)), ('brass', (0.42, 0.30, 0.09)),
+    ('lamp_shade', (0.02, 0.30, 0.12), 1.1), ('leaf', (0.04, 0.16, 0.06)),
+    ('leaf_lt', (0.07, 0.25, 0.09)), ('bakelite', (0.02, 0.02, 0.025)),
+    ('bead', (0.30, 0.12, 0.05)), ('pennant', (0.62, 0.05, 0.04)),
+    ('gold', (0.75, 0.55, 0.12)), ('water', (0.26, 0.40, 0.44)),
+    ('glass', (0.50, 0.60, 0.62)), ('folder', (0.36, 0.30, 0.15)),
+    ('card_back', (0.07, 0.10, 0.13)), ('ash', (0.22, 0.22, 0.22)),
+    ('ember', (1.0, 0.35, 0.05), 3.0), ('phone_red', (0.50, 0.05, 0.04)),
 ]:
     mat(key, rgb, e[0] if e else 0.0)
 
@@ -189,84 +198,85 @@ for name, size, loc in (('near', (TW, 0.07, 0.03), (0, TY0 + 0.035, DZ + 0.015))
     box(f'desk_rail_{name}', size, loc, 'door')    # мягкий борт
 for sx in (-0.95, 0.95):
     box(f'desk_pedestal_{sx:+.0f}', (0.4, 0.9, DZ - 0.05), (sx, 0, (DZ - 0.05) / 2), 'desk_wood')
-# разметка сукна: ваша рука / ваш ход / её сторона
-for k, y in enumerate((-0.325, -0.075)):
-    box(f'zone_line_{k}', (1.30, 0.006, 0.002), (0, y, DZ + 0.004), 'wall_stripe')
+for sx in (-1, 1):                                 # латунные уголки на дальних углах
+    box(f'desk_corner_{sx:+d}', (0.11, 0.11, 0.034), (sx * (TW / 2 - 0.055), TY1 - 0.055, DZ + 0.017), 'brass')
 
 # ── карты ───────────────────────────────────────────────────────────────────
 FONT = {0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111',
         4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001010010010',
         8: '111101111101111', 9: '111101111001111'}
-CW, CH = 0.187, 0.10
-CARD_S = 1.25                                      # карты игрока крупнее настоящих — так читаются сверху
+CW, CH = 0.125, 0.175                              # карта вертикальная, 15 x 21 «пиксель»
+CU = CW / 15
+PLAY_S, FOE_S, DECK_S = 1.6, 1.75, 1.45            # во сколько раз карта крупнее на своём месте, на лотке ЭВМ и в колоде
 
-def card(name, value, suit, loc, rot=(0, 0, 0), parent=None, seed=0, scale=1.0):
-    """Карта в локальной плоскости XY, лицом к +Z, верх к +Y. В игре лицо рисуется заново,
-    здесь это образец: где карта лежит и как повёрнута."""
-    rnd = random.Random(seed)
+def flat(name, rects, m, loc, rot=(0, 0, 0), parent=None):
+    """Плоская разметка: прямоугольники (x0, y0, x1, y1) в локальной плоскости XY, одним объектом."""
     bm = bmesh.new()
-    c, w, h = 0.014, CW / 2, CH / 2
-    bm.faces.new([bm.verts.new((x, y, 0)) for x, y in
-                  ((-w, -h), (w, -h), (w, h), (-w + c, h), (-w, h - c))])
-    def q(x0, y0, x1, y1, mi, z=0.0006):
-        f = bm.faces.new([bm.verts.new(p) for p in ((x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z))])
-        f.material_index = mi
-    q(-w + c + 0.004, h - 0.013, w, h - 0.002, 1)
-    px, ox, oy = 0.009, 0.022, 0.029
-    for i, bit in enumerate(FONT[value]):
-        if bit == '1':
-            col, row = i % 3, i // 3
-            q(ox + col * px, oy - (row + 1) * px * 1.3, ox + (col + 1) * px, oy - row * px * 1.3, 2)
-    q(-w + 0.02, -0.03, -w + 0.075, 0.025, 1)
-    o = bm_object(name, bm, ['card', 'suit_' + suit, 'ink'], parent)
-    o.location, o.rotation_euler, o.scale = loc, rot, (scale, scale, scale)
+    for x0, y0, x1, y1 in rects:
+        bm.faces.new([bm.verts.new(p) for p in ((x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0))])
+    o = bm_object(name, bm, [m], parent)
+    o.location, o.rotation_euler = loc, rot
     return o
 
-# рука: пять карт на планке у ближнего края, чуть приподняты к камере
-HAND_Y, HAND_STEP = -0.455, 0.24
-box('hand_rack', (1.24, 0.17, 0.012), (0, HAND_Y, DZ + 0.006), 'wood')
-for i, (val, suit) in enumerate([(3, 'r'), (7, 'b'), (1, 'y'), (9, 'r'), (4, 'g')]):
-    card(f'hand_card_{i}', val, suit, ((i - 2) * HAND_STEP, HAND_Y, DZ + 0.022), rot=(0.16, 0, 0), seed=i, scale=CARD_S)
-# куда ложатся выбранные карты и где стоит карта перед считывателем
-empty('program_slot', (0, -0.20, DZ + 0.014), (0.10, 0, 0))
-box('reader_bezel', (0.32, 0.07, 0.012), (0, 0.03, DZ + 0.006), 'chrome')
-box('reader_slot', (0.26, 0.02, 0.014), (0, 0.03, DZ + 0.006), 'ink')
-card('reader_card', 8, 'g', (0, 0.03, DZ + 0.075), rot=(math.pi / 2, 0, 0), seed=42, scale=CARD_S)
+def brackets(w, h, t=0.007, arm=0.045):
+    """Трафаретные уголки рамки w x h."""
+    out = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x, y = sx * w / 2, sy * h / 2
+            out.append((min(x, x - sx * arm), min(y, y - sy * t), max(x, x - sx * arm), max(y, y - sy * t)))
+            out.append((min(x, x - sx * t), min(y, y - sy * arm), max(x, x - sx * t), max(y, y - sy * arm)))
+    return out
 
-# слева: колода, клавиша сброса, планка модулей
-DX = -0.76
-box('deck', (CW * CARD_S, CH * CARD_S, 0.05), (DX, HAND_Y, DZ + 0.025), 'card', rot=(0, 0, 0.08))
+def digit(n, px, cx=0.0, cy=0.0):
+    """Цифра 3 x 5 клеток размером px."""
+    return [(cx + (i % 3 - 1.5) * px, cy + (2.5 - i // 3 - 1) * px, cx + (i % 3 - 0.5) * px, cy + (2.5 - i // 3) * px)
+            for i, bit in enumerate(FONT[n]) if bit == '1']
+
+# места под ваш ход: четыре рамки с номерами, карты играются слева направо.
+# Пустышка play_slot_N — поза карты; разметка play_mark_N гаснет в игре, пока место не куплено.
+SLOT_Y, SLOT_STEP = -0.085, 0.23
 for k in range(4):
-    box(f'deck_line_{k}', (CW * CARD_S + 0.002, CH * CARD_S + 0.002, 0.002), (DX, HAND_Y, DZ + 0.01 + k * 0.01), 'ink', rot=(0, 0, 0.08))
-card('deck_top', 5, 'b', (DX, HAND_Y, DZ + 0.0515), rot=(0, 0, 0.08), seed=77, scale=CARD_S)
-box('key_base', (0.13, 0.10, 0.012), (DX, -0.27, DZ + 0.006), 'metal')
-box('key_7', (0.10, 0.07, 0.022), (DX, -0.27, DZ + 0.02), 'suit_y')
-box('toggle_plate', (0.27, 0.23, 0.012), (DX, -0.03, DZ + 0.006), 'panel_black')
-for k in range(6):                                 # 6 мест под модули, 2 занято (в игре — по купленным)
-    u, v = DX - 0.085 + (k % 3) * 0.085, 0.015 - (k // 3) * 0.11
-    on = k < 2
-    box(f'toggle_lamp_{k}', (0.02, 0.02, 0.01), (u, v + 0.04, DZ + 0.016), 'lamp_green' if on else 'lamp_off')
-    cyl(f'toggle_nut_{k}', 0.016, 0.008, (u, v, DZ + 0.016), 'chrome' if on else 'metal', verts=6)
-    if on:
-        cyl(f'toggle_{k}', 0.008, 0.05, (u, v + 0.008, DZ + 0.038), 'chrome', rot=(-0.4, 0, 0), verts=6)
-cyl('tea_holder', 0.036, 0.06, (-0.86, 0.30, DZ + 0.03), 'chrome', verts=8)
-cyl('tea_glass', 0.03, 0.035, (-0.86, 0.30, DZ + 0.077), 'tea', verts=8)
-box('tea_handle', (0.05, 0.012, 0.045), (-0.82, 0.30, DZ + 0.035), 'chrome')
+    x = (k - 1.5) * SLOT_STEP
+    empty(f'play_slot_{k}', (x, SLOT_Y, DZ + 0.010), (0.04, 0, 0))
+    flat(f'play_mark_{k}', brackets(CW * PLAY_S + 0.014, CH * PLAY_S + 0.014) + digit(k + 1, 0.024),
+         'stencil', (x, SLOT_Y, DZ + 0.0042))
+# считыватель: за рядом мест, карты по очереди встают над щелью и уходят в неё
+RDY = 0.10
+box('reader_bezel', (0.36, 0.07, 0.014), (0, RDY, DZ + 0.007), 'chrome')
+box('reader_slot', (0.29, 0.02, 0.016), (0, RDY, DZ + 0.007), 'ink')
+box('reader_lamp', (0.018, 0.018, 0.008), (0.163, RDY, DZ + 0.016), 'lamp_green')
+empty('reader_card', (0, RDY, DZ + CH * PLAY_S / 2 + 0.008), (math.pi / 2, 0, 0))
 
-# справа: кнопка ПУСК, ваша коробка с индикаторами, талоны, выговоры
-BX = 0.76
-cyl('btn_start_base', 0.075, 0.016, (BX, HAND_Y, DZ + 0.008), 'chrome', verts=10)
-cyl('btn_start', 0.058, 0.035, (BX, HAND_Y, DZ + 0.032), 'btn_red', verts=10)
-box('talon_tray', (0.19, 0.15, 0.014), (BX + 0.02, 0.30, DZ + 0.007), 'metal')
-for k, s in enumerate(('y', 'g', 'y')):
-    box(f'talon_{k}', (0.06, 0.035, 0.003), (BX + k * 0.014, 0.28 + k * 0.03, DZ + 0.016 + k * 0.001),
-        'suit_' + s, rot=(0, 0, 0.3 * k - 0.2))
-box('clipboard', (0.22, 0.20, 0.01), (DX, 0.30, DZ + 0.005), 'cork')
-box('clipboard_clip', (0.08, 0.025, 0.012), (DX, 0.39, DZ + 0.016), 'chrome')
-for k in range(4):                                 # выговоры ложатся стопкой со сдвигом
-    px, py, pz, tilt = DX - 0.03 + k * 0.018, 0.30 - k * 0.012, DZ + 0.012 + k * 0.004, (0, 0, random.uniform(-0.12, 0.12))
-    box(f'reprimand_{k}', (0.15, 0.17, 0.003), (px, py, pz), 'paper', rot=tilt)
-    box(f'reprimand_{k}_stamp', (0.05, 0.03, 0.002), (px + 0.03, py - 0.05, pz + 0.003), 'suit_r', rot=tilt)
+# слева у вас: колода и клавиша сброса
+DKX, DKY, DKR = -0.80, -0.44, 0.06
+DKW, DKH = CW * DECK_S, CH * DECK_S
+box('deck', (DKW, DKH, 0.05), (DKX, DKY, DZ + 0.025), 'card', rot=(0, 0, DKR))
+for k in range(4):
+    box(f'deck_line_{k}', (DKW + 0.002, DKH + 0.002, 0.002), (DKX, DKY, DZ + 0.01 + k * 0.01), 'ink', rot=(0, 0, DKR))
+box('deck_edge', (DKW, DKH, 0.002), (DKX, DKY, DZ + 0.0505), 'ink', rot=(0, 0, DKR))               # рубашка: тёмная, в линейку, как бланк
+flat('deck_back', [(-DKW / 2 + 0.008, -DKH / 2 + 0.008, DKW / 2 - 0.008, DKH / 2 - 0.008)], 'card_back', (DKX, DKY, DZ + 0.0522), (0, 0, DKR))
+flat('deck_rules', [(-DKW / 2 + 0.025, y - 0.004, DKW / 2 - 0.025, y + 0.004) for y in (-0.08, -0.04, 0.0, 0.04, 0.08)],
+     'stencil', (DKX, DKY, DZ + 0.0528), (0, 0, DKR))
+empty('deck_top', (DKX, DKY, DZ + 0.056), (0, 0, DKR))
+KX, KY = -0.80, -0.235                             # клавиша «сброс»: две встречные стрелки
+box('key_base', (0.15, 0.105, 0.012), (KX, KY, DZ + 0.006), 'metal')
+box('key_7', (0.125, 0.08, 0.022), (KX, KY, DZ + 0.02), 'suit_y')
+for sign, dy in ((1, 0.016), (-1, -0.016)):
+    box(f'key_7_shaft_{sign:+d}', (0.058, 0.009, 0.002), (KX - sign * 0.008, KY + dy, DZ + 0.032), 'ink')
+    box(f'key_7_head_{sign:+d}', (0.014, 0.026, 0.002), (KX + sign * 0.028, KY + dy, DZ + 0.032), 'ink')
+
+# справа у вас: кнопка ПУСК (стрелка от вас) и лоток с талонами
+BX = 0.80
+cyl('btn_start_base', 0.085, 0.016, (BX, DKY, DZ + 0.008), 'chrome', verts=10)
+btn = cyl('btn_start', 0.066, 0.035, (BX, DKY, DZ + 0.032), 'btn_red', verts=10)
+for nm, size, y in (('shaft', (0.018, 0.04, 0.003), -0.016), ('head_0', (0.058, 0.013, 0.003), 0.008),
+                    ('head_1', (0.038, 0.013, 0.003), 0.020), ('head_2', (0.018, 0.012, 0.003), 0.031)):
+    box(f'btn_start_{nm}', size, (0, y, 0.019), 'paper', parent=btn)        # едут вместе с кнопкой
+box('talon_tray', (0.20, 0.12, 0.014), (BX, KY, DZ + 0.007), 'metal')
+for k, s_ in enumerate(('y', 'g', 'y')):
+    box(f'talon_{k}', (0.06, 0.035, 0.003), (BX - 0.03 + k * 0.03, KY - 0.01 + k * 0.012, DZ + 0.016 + k * 0.001),
+        'suit_' + s_, rot=(0, 0, 0.3 * k - 0.2))
 
 # семисегментные индикаторы: в локальной плоскости XY панели, лицом к +Z
 SEG = {'0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgecd',
@@ -278,9 +288,9 @@ def display(name, panel, cx, cy, text, w=0.036, h=0.075, t=0.009, pitch=0.062):
            'f': (-w / 2, h / 4, t, h / 2), 'b': (w / 2, h / 4, t, h / 2),
            'e': (-w / 2, -h / 4, t, h / 2), 'c': (w / 2, -h / 4, t, h / 2)}
     for i, ch in enumerate(text):
-        for s, (dx, dy, sx, sy) in geo.items():
-            box(f'{name}_{i}_{s}', (sx, sy, 0.004), (cx + (i - 1) * pitch + dx, cy + dy, 0.008),
-                'seg_on' if s in SEG[ch] else 'seg_off', parent=panel)
+        for s_, (dx, dy, sx, sy) in geo.items():
+            box(f'{name}_{i}_{s_}', (sx, sy, 0.004), (cx + (i - 1) * pitch + dx, cy + dy, 0.008),
+                'seg_on' if s_ in SEG[ch] else 'seg_off', parent=panel)
 
 # ── два табло справа: на верхнем оба запаса, на нижнем — что с ними сделает ход ──
 SX, SY = 0.775, -0.02
@@ -307,14 +317,128 @@ box('score_you_body', (0.090, 0.030, 0.008), (0.118, IY - 0.028, 0.010), 'paper'
 box('score_you_neck', (0.028, 0.02, 0.008), (0.118, IY - 0.010, 0.010), 'paper', parent=score)
 box('score_you_badge', (0.018, 0.013, 0.004), (0.118 + 0.024, IY - 0.028, 0.016), 'suit_r', parent=score)
 
+# ── пульт слева: низкий клин, чтобы не заслонять дальний угол стола. Сверху — маршрут квартала ──
+# (восемь ламп: пройдено / сейчас / впереди, последняя — комиссия), снизу — тумблеры модулей.
+PX0 = -0.775
+P_FRONT, P_BACK, P_LO, P_HI = SY - 0.121, SY + 0.21, 0.022, 0.125
+prism('route_box', [(P_FRONT, DZ), (P_BACK, DZ), (P_BACK, DZ + P_HI), (P_FRONT, DZ + P_LO)], PX0 - 0.26, PX0 + 0.26, 'console')
+P_TILT = math.atan2(P_HI - P_LO, P_BACK - P_FRONT)
+pn = Vector((0, -math.sin(P_TILT), math.cos(P_TILT)))
+panel = empty('route_panel', Vector((PX0, (P_FRONT + P_BACK) / 2, DZ + (P_LO + P_HI) / 2)) + pn * 0.001, (P_TILT, 0, 0))
+RY = 0.082                                         # маршрут: крупные лампы зигзагом, последняя — комиссия, в кольце
+box('route_plate', (0.49, 0.160, 0.004), (0, RY, 0.002), 'panel_black', parent=panel)
+route_at = [(-0.203 + k * 0.058, RY + (0.030 if k % 2 else -0.030)) for k in range(8)]
+route_at[7] = (route_at[7][0] - 0.004, RY + 0.022)
+for k, (x, y) in enumerate(route_at):
+    if k:
+        x0, y0 = route_at[k - 1]
+        seg = Vector((x - x0, y - y0, 0))
+        box(f'route_line_{k}', (seg.length, 0.008, 0.002), ((x + x0) / 2, (y + y0) / 2, 0.005), 'key',
+            rot=(0, 0, math.atan2(seg.y, seg.x)), parent=panel)
+    big = k == 7
+    if big:
+        cyl('route_ring', 0.040, 0.004, (x, y, 0.006), 'chrome', verts=10, parent=panel)
+    # на превью — как в середине квартала: две смены сданы, одна провалена, четвёртая идёт
+    box(f'route_lamp_{k}', (0.054 if big else 0.040,) * 2 + (0.006,), (x, y, 0.010),
+        ('lamp_green', 'lamp_green', 'lamp_red', 'lamp_amber')[k] if k < 4 else 'lamp_off', parent=panel)
+TGY = -0.088                                       # модули: 6 мест, 2 занято (в игре — по купленным)
+box('toggle_plate', (0.49, 0.135, 0.004), (0, TGY, 0.002), 'panel_black', parent=panel)
+for k in range(6):
+    u, on = -0.19 + k * 0.076, k < 2
+    box(f'toggle_lamp_{k}', (0.022, 0.022, 0.008), (u, TGY + 0.040, 0.008), 'lamp_green' if on else 'lamp_off', parent=panel)
+    cyl(f'toggle_nut_{k}', 0.017, 0.008, (u, TGY - 0.02, 0.008), 'chrome' if on else 'metal', verts=6, parent=panel)
+    if on:
+        cyl(f'toggle_{k}', 0.008, 0.05, (u, TGY - 0.012, 0.030), 'chrome', rot=(-0.4, 0, 0), verts=6, parent=panel)
+
 # лоток на сукне: сюда машина выкладывает свои карты, наклон — к игроку
-LEDGE = [(0.215, DZ), (0.44, DZ), (0.44, DZ + 0.112), (0.327, DZ + 0.112)]
+LEDGE = [(0.15, DZ), (0.50, DZ), (0.50, DZ + 0.22), (0.37, DZ + 0.22)]
 prism('foe_ledge', LEDGE, -0.50, 0.50, 'wood')
 LA = math.atan2(LEDGE[3][1] - LEDGE[0][1], LEDGE[3][0] - LEDGE[0][0])
 lc = (Vector((0, LEDGE[0][0], LEDGE[0][1])) + Vector((0, LEDGE[3][0], LEDGE[3][1]))) / 2
 ln = Vector((0, -math.sin(LA), math.cos(LA)))
-box('foe_ledge_felt', (0.94, 0.15, 0.003), lc + ln * 0.002, 'baize', rot=(LA, 0, 0))
-empty('foe_slot', lc + ln * 0.006, (LA, 0, 0))
+LEDGE_C, LEDGE_N = lc, ln
+box('foe_ledge_felt', (0.94, 0.30, 0.003), lc + ln * 0.002, 'baize', rot=(LA, 0, 0))
+flat('foe_mark', brackets(0.90, 0.27, arm=0.06), 'stencil', lc + ln * 0.0045, (LA, 0, 0))
+empty('foe_slot', lc + ln * 0.008, (LA, 0, 0))
+# провода от лотка к приборам: машина сама читает стол
+for nm, pts in (('L', ((-0.50, 0.30), (-0.60, 0.235), (-0.66, 0.19))), ('R', ((0.50, 0.30), (0.56, 0.25), (0.60, 0.19)))):
+    for k in range(len(pts) - 1):
+        rod(f'cable_{nm}_{k}', (*pts[k], DZ + 0.012), (*pts[k + 1], DZ + 0.012), 0.009, 'bakelite')
+
+# ── дальний левый угол стола: настольная лампа, телефон, чай, пепельница, выговоры ──
+GLX, GLY = -1.14, 0.38                             # лампа с зелёным плафоном: свой круг света в углу
+cyl('glamp_base', 0.075, 0.02, (GLX, GLY, DZ + 0.01), 'brass', verts=10)
+cyl('glamp_stem', 0.012, 0.26, (GLX, GLY, DZ + 0.15), 'brass', verts=6)
+rod('glamp_arm', (GLX, GLY, DZ + 0.27), (GLX + 0.10, GLY - 0.03, DZ + 0.30), 0.010, 'brass')
+box('glamp_shade', (0.26, 0.12, 0.07), (GLX + 0.14, GLY - 0.04, DZ + 0.31), 'lamp_shade', rot=(0, 0, -0.28))
+box('glamp_cap', (0.20, 0.06, 0.02), (GLX + 0.14, GLY - 0.04, DZ + 0.352), 'brass', rot=(0, 0, -0.28))
+box('glamp_glow', (0.20, 0.07, 0.012), (GLX + 0.14, GLY - 0.04, DZ + 0.272), 'bulb', rot=(0, 0, -0.28))
+
+phone = empty('phone', (-0.87, 0.53, DZ), (0, 0, 0.30))                      # красный телефон: прямой, к начальству
+box('phone_body', (0.21, 0.16, 0.05), (0, 0, 0.025), 'phone_red', parent=phone)
+box('phone_top', (0.16, 0.11, 0.035), (0, 0.015, 0.065), 'phone_red', parent=phone)
+cyl('phone_dial', 0.05, 0.012, (0, -0.045, 0.056), 'paper', rot=(0.5, 0, 0), verts=10, parent=phone)
+cyl('phone_dial_hub', 0.02, 0.016, (0, -0.045, 0.058), 'bakelite', rot=(0.5, 0, 0), verts=8, parent=phone)
+box('phone_handset', (0.25, 0.04, 0.03), (0, 0.03, 0.105), 'bakelite', parent=phone)
+for sx in (-1, 1):
+    cyl(f'phone_cup_{sx:+d}', 0.032, 0.035, (sx * 0.105, 0.03, 0.092), 'bakelite', verts=8, parent=phone)
+
+TEAX, TEAY = -0.80, 0.33                           # чай в подстаканнике, ложечка
+cyl('tea_holder', 0.036, 0.06, (TEAX, TEAY, DZ + 0.03), 'chrome', verts=8)
+cyl('tea_glass', 0.03, 0.035, (TEAX, TEAY, DZ + 0.077), 'tea', verts=8)
+box('tea_handle', (0.05, 0.012, 0.045), (TEAX + 0.04, TEAY, DZ + 0.035), 'chrome')
+rod('tea_spoon', (TEAX - 0.01, TEAY, DZ + 0.07), (TEAX - 0.045, TEAY + 0.02, DZ + 0.13), 0.004, 'chrome', verts=4)
+empty('fx_steam', (TEAX, TEAY, DZ + 0.10))
+
+ASX, ASY = -1.07, 0.55                             # пепельница, сигарета дымится
+cyl('ashtray', 0.055, 0.018, (ASX, ASY, DZ + 0.009), 'metal', verts=10)
+cyl('ashtray_ash', 0.042, 0.004, (ASX, ASY, DZ + 0.019), 'ash', verts=10)
+box('cigarette', (0.07, 0.009, 0.009), (ASX + 0.03, ASY - 0.02, DZ + 0.024), 'paper', rot=(0, 0.12, -0.6))
+box('cigarette_ember', (0.012, 0.011, 0.011), (ASX + 0.001, ASY - 0.0005, DZ + 0.028), 'ember', rot=(0, 0.12, -0.6))
+empty('fx_smoke', (ASX + 0.001, ASY, DZ + 0.036))
+
+CBX, CBY, CBR = -0.635, 0.45, -0.10                # планшет: выговоры ложатся стопкой со сдвигом
+box('clipboard', (0.22, 0.20, 0.01), (CBX, CBY, DZ + 0.005), 'cork', rot=(0, 0, CBR))
+box('clipboard_clip', (0.08, 0.025, 0.012), (CBX + 0.009, CBY + 0.09, DZ + 0.016), 'chrome', rot=(0, 0, CBR))
+for k in range(4):
+    px, py, pz = CBX - 0.03 + k * 0.018, CBY - k * 0.012, DZ + 0.012 + k * 0.004
+    tilt = (0, 0, CBR + random.uniform(-0.12, 0.12))
+    box(f'reprimand_{k}', (0.15, 0.17, 0.003), (px, py, pz), 'paper', rot=tilt)
+    box(f'reprimand_{k}_stamp', (0.05, 0.03, 0.002), (px + 0.03, py - 0.05, pz + 0.003), 'suit_r', rot=tilt)
+rod('pencil', (-0.50, 0.565, DZ + 0.012), (-0.66, 0.60, DZ + 0.012), 0.006, 'suit_y', verts=4)
+
+# ── дальний правый угол: всё высокое, иначе его не видно из-за табло ──────────────
+PNX, PNY = 0.66, 0.43                              # вымпел на подставке
+cyl('pennant_base', 0.05, 0.02, (PNX, PNY, DZ + 0.01), 'brass', verts=8)
+cyl('pennant_pole', 0.007, 0.40, (PNX, PNY, DZ + 0.21), 'brass', verts=5)
+box('pennant_bar', (0.17, 0.008, 0.008), (PNX, PNY - 0.006, DZ + 0.39), 'brass')
+bm = bmesh.new()
+f = bm.faces.new([bm.verts.new(p) for p in ((-0.075, 0, 0), (0.075, 0, 0), (0, 0, -0.24))])
+f = bm.faces.new([bm.verts.new(p) for p in ((-0.016, -0.002, -0.05), (0.016, -0.002, -0.05), (0.016, -0.002, -0.085), (-0.016, -0.002, -0.085))])
+f.material_index = 1
+o = bm_object('pennant', bm, ['pennant', 'gold'])
+o.location = (PNX, PNY - 0.012, DZ + 0.385)
+
+CFX, CFY = 0.93, 0.44                              # графин и стакан
+cyl('carafe', 0.065, 0.17, (CFX, CFY, DZ + 0.085), 'water', verts=8, r_top=0.05)
+cyl('carafe_neck', 0.024, 0.09, (CFX, CFY, DZ + 0.215), 'glass', verts=6)
+cyl('carafe_stopper', 0.03, 0.03, (CFX, CFY, DZ + 0.275), 'glass', verts=6, r_top=0.012)
+cyl('carafe_glass', 0.032, 0.085, (CFX - 0.12, CFY - 0.03, DZ + 0.0425), 'glass', verts=8)
+
+FDX, FDY = 1.135, 0.35                             # стопка дел, сверху счёты
+for k in range(4):
+    box(f'folder_{k}', (0.22, 0.31, 0.034), (FDX + random.uniform(-0.012, 0.012), FDY + random.uniform(-0.012, 0.012), DZ + 0.017 + k * 0.035),
+        'folder' if k % 2 == 0 else 'paper', rot=(0, 0, random.uniform(-0.08, 0.08)))
+abacus = empty('abacus', (FDX, FDY, DZ + 0.146), (0.03, 0, 0.10))
+for nm, size, loc in (('l', (0.014, 0.27, 0.02), (-0.095, 0, 0.01)), ('r', (0.014, 0.27, 0.02), (0.095, 0, 0.01)),
+                      ('n', (0.204, 0.014, 0.02), (0, -0.128, 0.01)), ('f', (0.204, 0.014, 0.02), (0, 0.128, 0.01))):
+    box(f'abacus_frame_{nm}', size, loc, 'wood', parent=abacus)
+for j in range(6):
+    y = -0.10 + j * 0.04
+    box(f'abacus_rod_{j}', (0.18, 0.004, 0.004), (0, y, 0.012), 'metal', parent=abacus)
+    left = random.randint(2, 6)
+    box(f'abacus_beads_{j}_a', (left * 0.014, 0.024, 0.018), (-0.088 + left * 0.007, y, 0.014), 'bead', parent=abacus)
+    box(f'abacus_beads_{j}_b', ((8 - left) * 0.014, 0.024, 0.018), (0.088 - (8 - left) * 0.007, y, 0.014), 'bakelite' if j % 3 == 1 else 'bead', parent=abacus)
 
 # ── машина: отдельный ящик за дальним бортом. Всё на ней — дети узла machine, ──
 # игра двигает его целиком: вперёд из тени, когда бьёт; назад в темноту, когда защищается.
@@ -354,6 +478,64 @@ for side in (-1, 1):
         mbox(f'face_lamp_{side:+d}_{r}', (0.024, 0.008, 0.024), (side * 0.41, -0.008, 1.10 + r * 0.05),
              random.choice(('lamp_off', 'lamp_amber', 'lamp_green')))
     mbox(f'machine_ear_{side:+d}', (0.03, 0.12, 0.26), (side * (MWID / 2 + 0.015), 0.12, 1.2), 'chrome')
+    for z in (MB0 + 0.045, MB1 - 0.045):
+        mbox(f'machine_rivet_{side:+d}_{z:.2f}', (0.022, 0.006, 0.022), (side * 0.45, -0.009, z), 'chrome')
+mbox('machine_plate', (0.26, 0.006, 0.04), (0, -0.009, MB1 - 0.045), 'chrome')            # шильдик
+mbox('machine_plate_ink', (0.18, 0.004, 0.014), (0, -0.013, MB1 - 0.045), 'ink')
+mbox('machine_beacon', (0.05, 0.012, 0.03), (0.34, -0.012, MB1 - 0.045), 'lamp_red')      # дежурная лампа: мигает и когда ящик ушёл в темноту
+
+# ── темнота вокруг машины ───────────────────────────────────────────────────
+# шкафы накопителей по бокам: бобины вращаются, лампы мигают — всё, что от них видно
+def rack(tag, x):
+    y0 = 0.95                                      # лицевая плоскость
+    box(f'rack_{tag}', (0.62, 0.50, 1.78), (x, y0 + 0.25, 0.89), 'cabinet')
+    box(f'rack_{tag}_face', (0.54, 0.01, 0.62), (x, y0 - 0.004, 1.40), 'console_dk')
+    box(f'rack_{tag}_top', (0.66, 0.54, 0.03), (x, y0 + 0.25, 1.795), 'chrome')
+    for i, dx in enumerate((-0.135, 0.135)):
+        reel = empty(f'rack_reel_{tag}_{i}', (x + dx, y0 - 0.018, 1.50), (math.pi / 2, 0, 0))
+        cyl(f'rack_reel_{tag}_{i}_disc', 0.11, 0.016, (0, 0, 0), 'reel', verts=12, parent=reel)
+        for k in range(3):
+            a = k * 2.094 + i
+            cyl(f'rack_reel_{tag}_{i}_hole_{k}', 0.028, 0.018, (0.065 * math.cos(a), 0.065 * math.sin(a), 0), 'glass_dark', verts=6, parent=reel)
+        cyl(f'rack_reel_{tag}_{i}_hub', 0.035, 0.022, (0, 0, 0), 'ink', verts=8, parent=reel)
+    box(f'rack_{tag}_tape', (0.20, 0.006, 0.012), (x, y0 - 0.012, 1.375), 'tape_brown')
+    box(f'rack_{tag}_head', (0.10, 0.02, 0.05), (x, y0 - 0.014, 1.35), 'chrome')
+    for k in range(10):
+        box(f'rack_lamp_{tag}_{k}', (0.03, 0.008, 0.03), (x - 0.18 + (k % 5) * 0.09, y0 - 0.01, 1.215 - (k // 5) * 0.065),
+            random.choice(('lamp_off', 'lamp_amber', 'lamp_green', 'lamp_red')))
+    for k in range(6):
+        box(f'rack_{tag}_vent_{k}', (0.46, 0.012, 0.022), (x, y0 - 0.006, 0.55 + k * 0.075), 'metal')
+rack('L', -1.30)
+rack('R', 1.30)
+
+# фикус в кадке слева от машины: листья лезут в свет
+FX, FY = -1.02, 0.93
+cyl('ficus_tub', 0.17, 0.34, (FX, FY, 0.17), 'door', verts=8, r_top=0.21)
+cyl('ficus_soil', 0.195, 0.02, (FX, FY, 0.335), 'floor_b', verts=8)
+rod('ficus_trunk', (FX, FY, 0.33), (FX + 0.03, FY - 0.02, 1.30), 0.018, 'wood', verts=5)
+for k in range(13):
+    ang, h = k * 2.4, 0.86 + k * 0.062
+    L, Wd = 0.30 - k * 0.006, 0.15
+    bm = bmesh.new()
+    v = [bm.verts.new(q) for q in ((0, 0, 0), (L * 0.45, Wd / 2, 0.025), (L, 0, -0.02), (L * 0.45, -Wd / 2, 0.025))]
+    bm.faces.new((v[0], v[1], v[2]))
+    bm.faces.new((v[0], v[2], v[3]))
+    leaf = bm_object(f'ficus_leaf_{k}', bm, ['leaf' if k % 2 else 'leaf_lt'])
+    leaf.location = (FX + 0.03 * h + math.cos(ang) * 0.03, FY - 0.02 * h + math.sin(ang) * 0.03, h)
+    leaf.rotation_euler = (0, 0.35 + 0.25 * math.sin(k * 1.7), ang)
+
+# задняя стена на высоте взгляда: щиток справа от машины, план-график слева, труба вдоль плинтуса
+WYL = Y1 - 0.02
+box('fuse_box', (0.30, 0.08, 0.42), (0.76, WYL - 0.03, 1.20), 'console_dk')
+box('fuse_door', (0.24, 0.01, 0.34), (0.76, WYL - 0.074, 1.20), 'console')
+box('fuse_handle', (0.02, 0.03, 0.10), (0.85, WYL - 0.09, 1.20), 'chrome')
+box('fuse_lamp', (0.035, 0.02, 0.035), (0.69, WYL - 0.085, 1.32), 'lamp_red')
+rod('fuse_conduit', (0.76, WYL - 0.03, 1.41), (0.76, WYL - 0.03, 2.3), 0.02, 'radiator')
+box('plan_sheet', (0.36, 0.008, 0.44), (-0.72, WYL, 1.20), 'paper')
+box('plan_head', (0.30, 0.004, 0.045), (-0.72, WYL - 0.006, 1.375), 'banner')
+for k, (hgt, m_) in enumerate(((0.10, 'suit_b'), (0.16, 'suit_g'), (0.22, 'suit_y'), (0.29, 'suit_r'))):
+    box(f'plan_bar_{k}', (0.05, 0.004, hgt), (-0.84 + k * 0.08, WYL - 0.006, 1.02 + hgt / 2), m_)
+rod('wall_pipe', (-RX, Y1 - 0.06, 0.93), (RX, Y1 - 0.06, 0.93), 0.03, 'radiator')
 
 # ── задняя стена над пультом ────────────────────────────────────────────────
 WY = Y1 - 0.02
@@ -431,7 +613,7 @@ cyl('hatch_reroll', 0.024, 0.03, (HX - 0.03, -1.08, 1.13), 'suit_y', rot=AX_X, v
 
 # образцы материалов, которые игра назначает сама: в glb попадает только то, что на чём-то надето
 for k, key in enumerate(('lamp_off', 'lamp_amber', 'lamp_green', 'lamp_red', 'seg_on', 'seg_off', 'chrome', 'metal',
-                         'paper', 'card', 'ink', 'suit_r', 'suit_b', 'suit_g', 'suit_y')):
+                         'paper', 'card', 'ink', 'suit_r', 'suit_b', 'suit_g', 'suit_y', 'stencil')):
     box(f'swatch_{key}', (0.02, 0.02, 0.02), (-0.3 + k * 0.04, 0.9, -0.5), key)      # под полом, не видны
 
 # плоские грани
@@ -466,6 +648,9 @@ light('L_fill', 'POINT', (0, -0.9, 2.3), (0.6, 0.7, 1.0), 2.2, shadow_soft_size=
 light('L_shop', 'POINT', (HX - 0.12, -0.5, 1.9), (1.0, 0.70, 0.34), 5, shadow_soft_size=0.05)
 # свет на товар в нише: висит перед окошком, включается вместе с лампочкой
 light('L_shelf', 'POINT', (HX - 0.34, -0.5, 1.36), (1.0, 0.80, 0.55), 3.2, shadow_soft_size=0.05)
+# зелёная настольная лампа в дальнем левом углу и отсвет ламп правого шкафа: два пятна цвета в темноте
+light('L_green', 'POINT', (GLX + 0.17, GLY - 0.07, DZ + 0.24), (0.70, 1.0, 0.58), 2.4, shadow_soft_size=0.08)
+light('L_racks', 'POINT', (1.02, 0.72, 1.32), (1.0, 0.42, 0.18), 1.6, shadow_soft_size=0.2)
 # свет «у вас в руках»: включается, когда вы перебираете колоду у окошка
 light('L_hand', 'POINT', (0.44, -0.60, 1.52), (1.0, 0.90, 0.75), 3.5, shadow_soft_size=0.1)
 
@@ -484,7 +669,7 @@ def camera(name, loc, target, lens=22):
     RIG.objects.link(o)
     return o
 
-cam_main = camera('Cam_console', (0, -0.93, 1.90), (0, 0.10, 0.90))      # нависает над столом
+cam_main = camera('Cam_console', (0, -0.93, 1.90), (0, 0.10, 0.93))      # нависает над столом
 cam_shop = camera('Cam_shop', (0.52, -0.60, 1.34), (HX, -0.60, 1.33))
 scene.camera = cam_main
 
@@ -512,32 +697,124 @@ def upscale3(src, dst):
     out.save()
     bpy.data.images.remove(img); bpy.data.images.remove(out)
 
-# образцы товара в ячейках — только чтобы посмотреть открытый шкаф на превью
+# ── образцы только для превью: карты с теми же лицами, что рисует игра ────────────
+ART = json.loads(re.search(r'/\*json\*/(.*)/\*json\*/', open(os.path.join(OUT, '..', 'src', 'game', 'CardArt.js'), encoding='utf-8').read(), re.S).group(1))
+def rgb(key):
+    return tuple(M[key].diffuse_color[:3])
+TONE = {'atk': rgb('suit_r'), 'def': rgb('suit_b'), 'heal': rgb('suit_g'), 'gear': rgb('suit_y'), 'pierce': (0.22, 0.07, 0.42),
+        'counter': (0.75, 0.22, 0.02), 'drain': (0.45, 0.02, 0.22), 'copy': (0.02, 0.36, 0.40), 'ram': (0.33, 0.17, 0.05),
+        'amp': (0.80, 0.12, 0.45)}
+_cm = {}
+def cmat(col, emit):
+    key = tuple(round(c, 3) for c in col) + (emit,)
+    if key not in _cm:
+        _cm[key] = f'cardcol_{len(_cm)}'
+        mat(_cm[key], col)
+        if emit:                                   # светится тепло, как под лампой (WARM в CardMesh.js)
+            b = M[_cm[key]].node_tree.nodes['Principled BSDF']
+            b.inputs['Emission Color'].default_value = (col[0] * 1.12, col[1] * 0.86, col[2] * 0.58, 1)
+            b.inputs['Emission Strength'].default_value = emit
+    return _cm[key]
+
+def face(name, kind, value, emit=0.0):
+    """Лицо карты как в src/game/CardMesh.js: плоскость XY, лицом к +Z, верх к +Y."""
+    tone, ink, paper = TONE[kind], rgb('ink'), rgb('card')
+    pal = {'#': tone, '+': tuple(v + (1 - v) * 0.45 for v in tone), '-': tuple(v * 0.5 for v in tone), 'o': ink,
+           'w': (0.86, 0.84, 0.76), 'g': (0.30, 0.32, 0.34), 'y': (0.80, 0.36, 0.05)}
+    bm, mats = bmesh.new(), []
+    def idx(col):
+        key = cmat(col, emit)
+        if key not in mats:
+            mats.append(key)
+        return mats.index(key)
+    P = lambda x, y, z: ((x - 7.5) * CU, (10.5 - y) * CU, z)
+    def poly(pts, col, z):
+        bm.faces.new([bm.verts.new(P(x, y, z)) for x, y in pts]).material_index = idx(col)
+    def rect(x0, y0, x1, y1, col, z=0.0006):
+        poly(((x0, y1), (x1, y1), (x1, y0), (x0, y0)), col, z)
+    def sheet(inset, col, z):
+        a, b, c, d, k = inset, 15 - inset, inset, 21 - inset, 1.2 - inset * 0.4
+        poly(((a + k, d), (b - k, d), (b, d - k), (b, c + k), (b - k, c), (a + k, c), (a, c + k), (a, d - k)), col, z)
+    sheet(0, ink, 0)
+    sheet(0.55, paper, 0.0003)
+    rect(0.55, 1.4, 1.6, 19.6, tone)
+    rect(2, 20, 14, 20.45, tone)
+    digits = str(value)
+    for i, ch in enumerate(digits):
+        for b, bit in enumerate(ART['digits'][ch]):
+            if bit == '1':
+                rect(2.25 + i * 4 + b % 3, 1.5 + b // 3, 3.25 + i * 4 + b % 3, 2.5 + b // 3, ink)
+    rect(2.25 + len(digits) * 4, 1.5, 14, 2.4, tone)
+    shade = tuple(v * 0.42 for v in paper)
+    for r, row in enumerate(ART['pictures'][kind]):
+        for k, ch in enumerate(row):
+            if ch != '.':
+                rect(2.5 + k, 7.75 + r, 3.5 + k, 8.75 + r, shade, 0.00045)
+                rect(2 + k, 7.25 + r, 3 + k, 8.25 + r, pal[ch])
+    o = bm_object(name, bm, mats)
+    put(o, PREVIEW)
+    return o
+
+HAND_SAMPLES, TABLE_SAMPLES, SHOP_SAMPLES = [], [], []
+# рука — перед камерой, как её держит игра (числа — HAND из CardMesh.js)
+HD = {k: float(v) for k, v in re.findall(r'(\w+): ([\d.]+)', re.search(r'export const HAND = \{(.*?)\}',
+      open(os.path.join(OUT, '..', 'src', 'game', 'CardMesh.js'), encoding='utf-8').read()).group(1))}
+bpy.context.view_layer.update()
+hand = [('atk', 5), ('def', 4), ('heal', 3), ('copy', 3), ('ram', 2)]
+for i, (kind, val) in enumerate(hand):
+    k, lifted = i - (len(hand) - 1) / 2, i == 3
+    o = face(f'sample_hand_{i}', kind, val, emit=0.7)
+    local = Matrix.Translation((k * HD['step'], -HD['drop'] - k * k * HD['sag'] + (HD['lift'] if lifted else 0),
+                                -(HD['dist'] - i * 0.004 - (HD['near'] if lifted else 0))))
+    o.matrix_world = (cam_main.matrix_world @ local @ Matrix.Rotation(0 if lifted else -k * HD['fan'], 4, 'Z')
+                      @ Matrix.Rotation(-HD['tilt'], 4, 'X') @ Matrix.Scale(HD['scale'], 4))
+    HAND_SAMPLES.append(o)
+# две карты на местах хода и две на лотке машины
+for k, (kind, val) in enumerate((('gear', 3), ('atk', 4))):
+    slot = bpy.data.objects[f'play_slot_{k}']
+    o = face(f'sample_play_{k}', kind, val)
+    o.location, o.rotation_euler, o.scale = slot.location, slot.rotation_euler, (PLAY_S,) * 3
+    TABLE_SAMPLES.append(o)
+for k, (kind, val) in enumerate((('atk', 4), ('def', 3))):
+    o = face(f'sample_foe_{k}', kind, val)
+    o.location, o.rotation_euler, o.scale = LEDGE_C + LEDGE_N * 0.008 + Vector(((k - 0.5) * 0.24, 0, 0)), (LA, 0, 0), (FOE_S,) * 3
+    TABLE_SAMPLES.append(o)
+# товар в ячейках окошка
 for k, slot in enumerate(SLOTS):
     m = slot.matrix_basis
     if k < 2:
-        o = card(f'sample_{k}', 6 + k, 'rg'[k], m @ Vector((0, CH * 0.75, 0.002)), rot=slot.rotation_euler, scale=1.5)
+        o = face(f'sample_{k}', ('pierce', 'amp')[k], 6 - k * 4)
+        o.location, o.rotation_euler, o.scale = m @ Vector((0, CH * 1.25 / 2 + 0.004, 0.002)), slot.rotation_euler, (1.25,) * 3
     else:
         o = box(f'sample_{k}', (0.16, 0.15, 0.12), m @ Vector((0, 0.075, 0)), 'suit_y' if k == 2 else 'metal', rot=slot.rotation_euler)
-    put(o, PREVIEW)
+        put(o, PREVIEW)
+    SHOP_SAMPLES.append(o)
 
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'room.blend'))
 
 shop_light, shelf_light, hand_light = bpy.data.objects['L_shop'], bpy.data.objects['L_shelf'], bpy.data.objects['L_hand']
 hand_light.hide_render = True
+# свет на превью — как его выставляет игра (RoomScene.init): окно выключено, заполняющий почти погашен
+bpy.data.objects['L_window'].hide_render = True
+fill_full = bpy.data.lights['L_fill'].energy
+bpy.data.lights['L_fill'].energy = fill_full * 0.10
 slats = [o for o in STATIC.objects if o.name.startswith('hatch_slat_')]
 for cam, stem, shop_on in ((cam_main, 'preview_room', False), (cam_shop, 'preview_room_shop', True)):
     scene.camera = cam
     shop_light.hide_render = shelf_light.hide_render = not shop_on
     for o in slats:
         o.hide_render = shop_on                     # шкаф показываем открытым
-    for o in PREVIEW.objects:
+    for o in SHOP_SAMPLES:
         o.hide_render = not shop_on
+    for o in HAND_SAMPLES + TABLE_SAMPLES:
+        o.hide_render = shop_on
     scene.render.filepath = os.path.join(OUT, stem + '_320.png')
     bpy.ops.render.render(write_still=True)
     upscale3(scene.render.filepath, os.path.join(OUT, stem + '_x3.png'))
 scene.camera = cam_main
 shop_light.hide_render = shelf_light.hide_render = hand_light.hide_render = False
+bpy.data.objects['L_window'].hide_render = False
+bpy.data.lights['L_fill'].energy = fill_full
 for o in slats:
     o.hide_render = False
 
