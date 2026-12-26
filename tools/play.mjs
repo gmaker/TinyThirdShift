@@ -5,7 +5,8 @@
 // the three face-down cards of a won shift, the supply hatch and the write-off grid. It cannot see a
 // picture — only that the logic holds; but it reads every line of text the room draws and every paper
 // tag it hangs on a thing, and it has a finger as well as a mouse: a touch that looks first and presses second.
-// At the end it steps into the personnel office in the yard and reads the slip that says what a perk gives.
+// It steps into the personnel office in the yard and reads the slip that says what a perk gives, and at the
+// end it watches a turn being counted card by card and pays at the hatch with the coupons on the counter.
 import { readFileSync } from 'node:fs';
 
 globalThis.fetch = async url => {
@@ -30,7 +31,7 @@ void Renderer;
 // every line of text drawn in the last frame, with the row it was drawn on
 let lines = [], tips = [], sheets = [], slips = [], onPaper = false;
 const drawText = FontRu.drawText;
-FontRu.drawText = (renderer, text, x, y, ...rest) => { lines.push({ text, y, onPaper }); return drawText(renderer, text, x, y, ...rest); };
+FontRu.drawText = (renderer, text, x, y, ...rest) => { lines.push({ text, x, y, onPaper }); return drawText(renderer, text, x, y, ...rest); };
 // …and every tag and every sheet of paper, with the thing the tag hangs on
 const drawTip = Tip.draw, drawSheet = Tip.sheet, drawSlip = Tip.slip;
 Tip.slip = (renderer, tip, box) => { slips.push({ tip, box }); onPaper = true; drawSlip.call(Tip, renderer, tip, box); onPaper = false; };
@@ -63,9 +64,9 @@ const ok = (cond, what) => { checks++; if (!cond) { failed++; console.log('FAIL'
 const U = CARD_W / 15;
 
 /** One game in the room, with the robot's hands on it. */
-function open(debug = {}, { order = false, runs = 0 } = {}) {
+function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   store.clear();
-  if (runs) store.set('tiny-third-shift/save-v1', JSON.stringify({ runs }));
+  if (runs || save) store.set('tiny-third-shift/save-v1', JSON.stringify({ runs, ...save }));
   let clicks = [];
   const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, consumeClick() {}, takeClicks() { const c = clicks; clicks = []; return c; } };
   const left = [];
@@ -643,6 +644,147 @@ try {
     o.press(o.row('union'), true);
     ok(o.slip()?.foot === ru['perks.owned'], `a perk held in full ends its slip with "${o.slip()?.foot}"`);
     console.log(`personnel office: slip under the list, «${ru['perk.tough']}» read (${hp(0)} → ${hp(1)}) and bought, a finger reads first and buys second`);
+  }
+
+  // ── 10. a turn counted on the table, card by card; coupons on the counter ──
+  {
+    // every word a card can say once it has had its say, as a pattern
+    const FIRE = Object.keys(ru).filter(k => k.startsWith('fire.')).map(k => new RegExp('^' + ru[k].replace(/[+]/g, '\\+').replace('{0}', '\\d+') + '$'));
+    const words = () => lines.filter(l => !l.onPaper && FIRE.some(re => re.test(l.text)));
+    const fire = (key, n) => ru['fire.' + key].replace('{0}', n);
+
+    let g = open({ foeHp: 99, hp: 99, deck: 'gear3,atk5' });
+    g.step(3);
+    const pick = type => g.click(g.onCard(g.held()[g.names().indexOf(ru['type.' + type])]));
+    // a boost with nothing after it is wasted, and says so: on its tag and in the number over it
+    pick('gear');
+    g.hover(g.onCard(g.placed()[0], 7.5, 10.5));
+    g.step(0.2);
+    ok(g.tip()?.text.includes(ru['text.gearNone']) && g.texts().includes('=0'), `a boost alone on the table says "${g.hint()}"`);
+    g.away();
+    pick('atk');
+    g.hover(g.onCard(g.placed()[0], 7.5, 10.5));
+    g.step(0.2);
+    ok(!g.tip()?.text.includes(ru['text.gearNone']) && !g.texts().includes('=0') && g.texts().includes('+3'), `a boost before a strike says "${g.hint()}"`);
+    g.away();
+    g.step(0.2);
+
+    const slots = [0, 1].map(i => g.s3.pose(`play_slot_${i}`).t), foes = g.s3.nodesWith('foe_').filter(n => /^foe_\d+$/.test(n.name) && n.visible).length;
+    const hp = () => ['tablo_norm', 'tablo_out'].map(name => g.s3.nodesWith(name + '_').map(n => (n.override === g.s3.materials.seg_off ? '.' : '#')).join('')).join('/');
+    const hp0 = hp(), log = [], said = [];
+    g.click(g.at('btn_start'), 0);
+    for (let i = 0; i < 80; i++) {
+      g.step(0.05);
+      const mine = g.placed(), now = words();
+      // a word is over its card only while the card speaks; the number it leaves behind stays
+      for (const w of now) if (!said.some(o => o.x === w.x && o.y === w.y)) said.push({ ...w, step: i });
+      const left = said.filter(o => lines.some(l => !l.onPaper && l.y === o.y + 13 && l.text === (o.text.replace(/^[^\d+-]*/, '') || '0'))).length;
+      log.push({ words: now.length, left, mine: mine.length, home: mine.length === 2 && mine.every((c, k) => near(c.t, slots[k], 0.03)), hp: hp() });
+    }
+    const total = 2 + foes;
+    ok(said[0]?.text === fire('gear', 3) && said[1]?.text === fire('hit', 8), `your cards said "${said[0]?.text}" and "${said[1]?.text}", not "${fire('gear', 3)}" and "${fire('hit', 8)}"`);
+    ok(said.length === total, `${said.length} cards had their say, ${total} were played`);
+    ok(said.every((w, i) => !i || w.step > said[i - 1].step) && log.every(f => f.words <= 1), 'two cards spoke at once');
+    ok(said[0]?.y > said.at(-1)?.y && said[0]?.x < said[1]?.x, 'your cards did not speak first, left to right');
+    const counted = said.at(-1)?.step ?? -1, moved = log.findIndex(f => f.hp !== hp0), gone = log.findIndex(f => !f.home);
+    ok(log[counted]?.left === total, `${log[counted]?.left} numbers left on the table when the last card spoke, ${total} cards were played`);
+    ok(counted >= 0 && gone > counted, `your cards left the table at step ${gone}, the last card spoke at step ${counted}`);
+    ok(moved < 0 || moved >= counted, `the reserves moved at step ${moved}, before the last card spoke (${counted})`);
+    ok(log.at(-1).words === 0 && log.at(-1).left === 0 && log.at(-1).mine === 0, 'the words or the cards of a counted turn were left on the table');
+    console.log(`turn counted on the table: ${said.map(w => w.text).join(', ')} - cards left ${((gone - counted) * 0.05).toFixed(2)} s after the last word`);
+
+    // the hatch: the coupons lie on the counter, a thing bought comes off the shelf, a price beyond them is said to be so
+    const purse = n => ru['shop.purse'].replace('{0}', n);
+    const goods = () => g.s3.nodesWith('offer_').filter(n => n.visible);
+    g = open({ shop: true });
+    g.step(3);
+    const have = Number(g.status().match(/(\d+)$/)?.[1]);
+    ok(have > 0 && g.texts().includes(purse(have)), `no coupons on the counter: ${g.texts().join(' | ')}`);
+    const row = lines.find(l => l.text === purse(have));
+    const tags = lines.filter(l => !l.onPaper && l !== row && l.y > 12 && (/^\d+$/.test(l.text) || [ru['shop.tagMod'], ru['shop.tagScrap']].some(k => l.text.startsWith(k.split('{')[0]))));
+    ok(tags.length === 5 && tags.every(l => l.y < row?.y), `${tags.length} price tags over the counter (4 goods and the swap), the purse at ${row?.y}`);
+    g.hover(g.at(goods()[0].name));
+    g.step(0.2);
+    const paid = Number(g.tip()?.foot?.match(/(\d+)$/)?.[1]);
+    ok(g.tip()?.foot === ru['tip.click'].replace('{0}', ru['do.buy'].replace('{0}', paid)), `a card you can pay for ends its tag with "${g.tip()?.foot}"`);
+    const bought = goods()[0], shelf = [...bought.t];
+    g.click(g.at(bought.name), 0.15);
+    ok(g.texts().includes(purse(have - paid)) && g.texts().includes('-' + paid), `after paying ${paid} the counter shows: ${g.texts().join(' | ')}`);
+    ok(goods().includes(bought) && !near(bought.t, shelf, 0.02), 'the card bought vanished from the shelf instead of coming off it');
+    g.step(0.6);
+    ok(goods().length === 3, `${goods().length} goods left after one was bought`);
+    // swap the goods until the purse will not stretch to another swap: the key's tag says what is missing
+    let left = have - paid, swaps = 0;
+    while (left >= swaps + 1) { g.click(g.at('hatch_reroll'), 0.5); left -= ++swaps; }
+    g.away();
+    g.step(1.4);
+    ok(g.texts().includes(purse(left)), `after ${swaps} swaps the counter shows: ${g.texts().join(' | ')}`);
+    g.hover(g.at('hatch_reroll'));
+    g.step(0.2);
+    const poor = ru['shop.poor'].replace('{0}', swaps + 1).replace('{1}', left);
+    ok(g.tip()?.foot === poor, `a swap you cannot pay for ends its tag with "${g.tip()?.foot}", not "${poor}"`);
+    g.click(g.at('hatch_reroll'), 0.3);
+    ok(g.said() === ru['shop.noTalons'].replace('{0}', swaps + 1) && g.texts().includes(purse(left)), `a swap was made for nothing ("${g.said()}")`);
+    console.log(`hatch: "${purse(have)}" on the counter, tags ${tags.map(l => l.text).join(', ')}; paid ${paid}, swapped ${swaps} times, then "${poor}"`);
+  }
+
+  // ── 11. the forecourt: from under the lamp along the path, up the steps and to the doors ──
+  {
+    const { YardScene } = await import('../src/scenes/YardScene.js');
+    const yard = await loadGlb('art/yard.glb');
+    store.clear();
+    let clicks = [], went = null, eye = null;
+    const draw = Scene3D.prototype.draw;
+    Scene3D.prototype.draw = function (cam) { eye = [...cam.pos]; return draw.call(this, cam); };
+    const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, consumeClick() {}, consumeKey() { return null; }, takeClicks() { const c = clicks; clicks = []; return c; } };
+    const scene = new YardScene({ renderer: screen, pointer, assets: { yard }, debug: {}, sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto(to) { went = to; } }, 'main');
+    scene.init();
+    const frame = () => { lines = []; scene.update(1 / 60); scene.render(screen); };
+    frame();
+    const y3 = s3, foot = y3.pose('walk_foot').t, top = y3.pose('walk_top').t, door = y3.pose('walk_door').t;
+    /** A box of the scene in the world. */
+    const box = n => {
+      const m = n.world, min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) {
+        const p = [0, 1, 2].map(a => (c >> a & 1 ? n.aabb.max : n.aabb.min)[a]);
+        for (let a = 0; a < 3; a++) {
+          const v = m[a] * p[0] + m[4 + a] * p[1] + m[8 + a] * p[2] + m[12 + a];
+          min[a] = Math.min(min[a], v); max[a] = Math.max(max[a], v);
+        }
+      }
+      return { min, max };
+    };
+    const treads = [y3.node('porch'), ...y3.nodesWith('step_').filter(n => /^step_\d+$/.test(n.name))].map(box);
+    ok(treads.length >= 5, `the porch has ${treads.length - 1} steps under it`);
+    /** How high the stone is under your feet, on the path. */
+    const ground = z => Math.max(0, ...treads.filter(b => z >= b.min[2] && z <= b.max[2] && b.min[0] < 0 && b.max[0] > 0).map(b => b.max[1]));
+    ok(Math.abs(ground(door[2]) - door[1]) < 0.01 && ground(foot[2] + 0.3) === 0, `the markers of the way in do not lie on the stone: the porch is ${ground(door[2])} m up, the marker ${door[1]}`);
+    const fir = box(y3.node('fir')), lamp = box(y3.node('lamp_pole'));
+
+    const start = [...eye], play = lines.find(l => l.text === ru['menu.play']);
+    ok(play, 'the main menu has no button to play');
+    Object.assign(pointer, { inside: true, x: play.x + 4, y: play.y + 3 });
+    clicks.push({ x: play.x + 4, y: play.y + 3, touch: false });
+    let frames = 0, low = Infinity, high = -Infinity, sunk = null, strayed = null, bumped = null, last = null;
+    while (!went && frames < 60 * 8) {
+      frame(); frames++;
+      const over = eye[1] - ground(eye[2]);
+      low = Math.min(low, over); high = Math.max(high, over);
+      if (over < 1.35 && !sunk) sunk = `${over.toFixed(2)} m over the stone at ${(-eye[2]).toFixed(1)} m`;
+      if (-eye[2] > 4 && Math.abs(eye[0]) > 0.45 && !strayed) strayed = `${eye[0].toFixed(2)} m off the path at ${(-eye[2]).toFixed(1)} m`;
+      for (const b of [fir, lamp]) if (b && eye[0] > b.min[0] && eye[0] < b.max[0] && eye[2] > b.min[2] && eye[2] < b.max[2] && !bumped) bumped = `${(-eye[2]).toFixed(1)} m in`;
+      last = [...eye];
+    }
+    ok(went === 'room' && Math.abs(frames / 60 - 3.6) < 0.15, `the walk ended in "${went}" after ${(frames / 60).toFixed(2)} s`);
+    ok(!sunk, `the walk sinks into the steps: ${sunk}`);
+    ok(high < 1.85, `the walk floats ${high.toFixed(2)} m over the ground`);
+    ok(!strayed, `the walk leaves the path: ${strayed}`);
+    ok(!bumped, `the walk goes through the fir or the lamp ${bumped}`);
+    ok(last && Math.abs(last[0]) < 0.01 && Math.abs(last[2] - door[2]) < 0.05 && Math.abs(last[1] - door[1] - 1.6) < 0.02,
+      `the walk ends at ${last?.map(v => v.toFixed(2))}, not in front of the doors at ${door.map(v => v.toFixed(2))}`);
+    ok(Math.abs(start[1] - 1.6) < 0.01, `the menu looks from ${start[1]} m`);
+    Scene3D.prototype.draw = draw;
+    console.log(`forecourt: ${treads.length - 1} steps and the porch ${top[1].toFixed(2)} m up; walked ${(frames / 60).toFixed(2)} s, eyes ${low.toFixed(2)}..${high.toFixed(2)} m over the stone`);
   }
 } catch (e) {
   failed++;

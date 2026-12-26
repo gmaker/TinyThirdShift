@@ -79,6 +79,23 @@ for (const name of asked) ok(nodes.has(name), `room.glb has no object "${name}"`
 const lights = new Set(gltf.nodes.filter(n => n.extensions?.KHR_lights_punctual).map(n => n.name));
 for (const m of room.matchAll(/light\('([A-Za-z0-9_]+)'\)/g)) ok(lights.has(m[1]), `room.glb has no light "${m[1]}"`);
 const mats = new Set(gltf.materials.map(m => m.name));
+{ // the forecourt: what the menu asks of art/yard.glb, and that it is an institute and not a housing estate
+  const file = readFileSync('art/yard.glb'), yard = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8'));
+  const has = new Map(yard.nodes.map(n => [n.name, n])), menu = code[join('src', 'scenes', 'YardScene.js')];
+  for (const m of menu.matchAll(/(?:node|pose|camera)\('([A-Za-z0-9_]+)'\)/g)) ok(has.has(m[1]), `yard.glb has no object "${m[1]}"`);
+  for (let i = 0; i < 3; i++) ok(has.has(`roof_letter_${i}`), `yard.glb has no roof letter ${i}`);
+  ok(yard.materials.some(m => m.name === 'neon'), 'yard.glb has no material "neon" for the letter that catches');
+  for (const part of ['swing', 'balc', 'rack_', 'intercom', 'wing_', 'house_'])
+    ok(!yard.nodes.some(n => n.name.startsWith(part)), `yard.glb still has "${part}…": that is a housing estate`);
+  for (const part of ['nii_facade', 'porch', 'canopy', 'spruce_', 'tower'])
+    ok(yard.nodes.some(n => n.name.startsWith(part)), `yard.glb has no "${part}…": the institute lost a part`);
+  const at = name => has.get(name)?.translation ?? [0, 0, 0];
+  const foot = at('walk_foot'), top = at('walk_top'), door = at('walk_door');
+  ok([foot, top, door].every(p => Math.abs(p[0]) < 1e-3), 'the way in is not on the path');
+  ok(Math.abs(foot[1]) < 1e-3 && top[1] > 0.5 && top[1] < 1.5 && Math.abs(door[1] - top[1]) < 1e-3, `the porch is ${top[1]} m up`);
+  ok(foot[2] > top[2] && top[2] > door[2] + 0.5, 'the steps, their top and the doors are out of order');
+  console.log(`forecourt: steps from ${(-foot[2]).toFixed(1)} to ${(-top[2]).toFixed(1)} m, ${top[1].toFixed(2)} m up; the doors at ${(-door[2]).toFixed(1)} m`);
+}
 for (const m of room.matchAll(/\bm(?:aterials)?\.([a-z_]+)\b/g)) if (/^(lamp_|seg_|suit_|chrome|metal|paper|card|ink)/.test(m[1])) ok(mats.has(m[1]), `room.glb has no material "${m[1]}"`);
 console.log(`scene: ${asked.size} objects, ${lights.size} lights, ${mats.size} materials looked up`);
 

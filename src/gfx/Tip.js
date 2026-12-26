@@ -10,6 +10,7 @@ import { FontRu } from './FontRu.js';
  * the card is. It hangs beside the thing it is about and points at it with a notch.
  *
  * A stub is the same paper made to be pressed: a word on a slip with a band of colour down its outer side.
+ * A label is a scrap of it with a number: a price tag, or what you have to pay with.
  * A slip is a tag that hangs on nothing: it lies in a place of its own, as wide as that place, to be read.
  *
  * @typedef {object} TipData
@@ -24,7 +25,7 @@ import { FontRu } from './FontRu.js';
 const PAPER = [226, 212, 174], INK = [44, 36, 32], FADED = [124, 106, 84], EDGE = [22, 18, 16];
 const SLATE = [66, 72, 86];
 const STOCK = [20, 21, 28], GOLD = [224, 172, 64], PALE = [178, 182, 192], DIM = [118, 110, 92];
-const STAMP = [176, 52, 44], PEN = [44, 56, 128], LIT = [248, 238, 208];
+const STAMP = [176, 52, 44], PEN = [44, 56, 128], LIT = [248, 238, 208], WORN = [168, 158, 134];
 
 const LINE = 9, PAD = 4, CUT = 3;
 /** Characters to a line of a tag. */
@@ -177,12 +178,13 @@ export class Tip {
    * A stub to press. The band of colour and the cut corner are on its left, or on its right with `right`;
    * under the pointer (`hot`) the paper lights up in a gold frame.
    * @param {{x: number, y: number, w: number, h: number}} box
-   * @param {{ color?: number[], right?: boolean, hot?: boolean }} [look]
+   * A `faded` stub is one that will not answer yet.
+   * @param {{ color?: number[], right?: boolean, hot?: boolean, faded?: boolean }} [look]
    */
-  static stub(renderer, text, box, { color = SLATE, right = false, hot = false } = {}) {
+  static stub(renderer, text, box, { color = SLATE, right = false, hot = false, faded = false } = {}) {
     const { x, y, w, h } = box, BAND = 5;
     const cut = (i, j) => (right ? w - 1 - i : i) + j < CUT;             // the corner that is cut off
-    const edge = hot ? GOLD : EDGE, paper = hot ? LIT : PAPER;
+    const edge = hot ? GOLD : EDGE, paper = hot ? LIT : faded ? WORN : PAPER;
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (!cut(i, j)) renderer.setPixel(x + i + 2, y + j + 2, 0, 0, 0, 110);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       if (cut(i, j)) continue;
@@ -191,7 +193,23 @@ export class Tip {
       renderer.setPixel(x + i, y + j, ...(rim ? edge : out <= BAND ? color : paper));
     }
     const room = w - BAND - 2, tx = x + (right ? 1 : BAND + 1) + Math.round((room - FontRu.measure(text)) / 2);
-    FontRu.drawText(renderer, text, tx, y + ((h - 7) >> 1), ...INK);
+    FontRu.drawText(renderer, text, tx, y + ((h - 7) >> 1), ...(faded ? FADED : INK));
+  }
+
+  /**
+   * A label: a number (or a word and a number) on a scrap of paper with a band of colour, centred on `cx`.
+   * `faded` is a price beyond your means.
+   * @param {{ color?: number[], faded?: boolean }} [look]
+   * @returns {{ x: number, y: number, w: number, h: number }}
+   */
+  static label(renderer, text, cx, y, { color = SLATE, faded = false } = {}) {
+    const w = FontRu.measure(text) + 9, h = 11, x = Math.round(cx - w / 2);
+    renderer.fillRect(x + 1, y + 1, w, h, 0, 0, 0, 120);
+    renderer.fillRect(x, y, w, h, ...EDGE);
+    renderer.fillRect(x + 1, y + 1, w - 2, h - 2, ...(faded ? WORN : PAPER));
+    renderer.fillRect(x + 1, y + 1, 3, h - 2, ...(faded ? FADED : color));
+    FontRu.drawText(renderer, text, x + 6, y + 2, ...(faded ? FADED : INK));
+    return { x, y, w, h };
   }
 
   /**

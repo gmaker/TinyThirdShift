@@ -206,10 +206,12 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * played first it copies nothing and is worth nothing. An overclock card is never boosted — it raises
  * `power` by exactly its number, and strikes after it (this turn and every later one, echoes included) get that much.
  * A ram adds the whole turn's shield, wherever the shields stand in the order.
+ * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
+ * boost with no card after it to take it.
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]  overclock gathered in the turns before
- * @returns {{ kinds: (CardType|null)[], worth: number[], power: number }}
+ * @returns {{ kinds: (CardType|null)[], worth: number[], power: number, idle: boolean[] }}
  */
 export function reading(cards, mods = [], power = 0) {
   const has = id => mods.includes(id);
@@ -220,14 +222,16 @@ export function reading(cards, mods = [], power = 0) {
     kinds.push(k);
     base.push(k ? base[i - 1] : 0);
   });
-  let bonus = 0;
+  let bonus = 0, waiting = [];
+  const idle = kinds.map(k => !k);
   const worth = cards.map((c, i) => {
     const k = kinds[i];
     if (!k) return 0;
     if (k === 'amp') { power += base[i]; return base[i]; }
     let v = base[i] + (i === 0 && has('first') ? 2 : 0);
-    if (k === 'gear') { bonus += v; return v; }
+    if (k === 'gear') { bonus += v; waiting.push(i); return v; }
     v += bonus;
+    waiting = [];                       // the boosts before this card have found their card
     if (!has('fuse')) bonus = 0;
     if (STRIKES.has(k)) v += power + (has('boost') ? 1 : 0);
     if (k === 'heal' && has('thermos')) v += 2;
@@ -235,7 +239,8 @@ export function reading(cards, mods = [], power = 0) {
   });
   const shield = (has('ground') ? 1 : 0) + worth.reduce((a, v, i) => a + (kinds[i] === 'def' ? v : 0), 0);
   kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield; });
-  return { kinds, worth, power };
+  for (const i of waiting) idle[i] = true;
+  return { kinds, worth, power, idle };
 }
 
 /**

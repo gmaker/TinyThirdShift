@@ -82,6 +82,24 @@ const PILE_ORDER = ['atk', 'echo', 'overload', 'pierce', 'crowbar', 'drain', 'ra
 
 const AMBER = [255, 190, 90], GREY = [205, 210, 220], GREEN = [150, 240, 170], RED = [255, 110, 90];
 const BLUE = [130, 185, 255], YELLOW = [255, 235, 120];
+/** The band on everything that is counted in coupons: price tags and the purse on the counter. */
+const COUPON = [214, 168, 52];
+
+/**
+ * What a card that has had its say is labelled with. The sixteen kinds come down to a few words — the same
+ * ones the tags of the forecast displays count in (see fire.* in the dictionaries).
+ */
+const FIRE = { atk: 'hit', echo: 'hit', overload: 'hit', ram: 'hit', drain: 'hit', pierce: 'pierce', crowbar: 'pierce',
+               def: 'shield', heal: 'heal', smoke: 'heal', gear: 'gear', amp: 'amp', counter: 'counter', jam: 'jam',
+               moonlight: 'talons' };
+const FIRE_INK = { hit: RED, pierce: RED, shield: BLUE, heal: GREEN };
+/** A turn is counted a card every FIRE_STEP seconds; that is also how long a card's word stays over it. */
+const FIRE_STEP = 0.4;
+/** @returns {[string, number[]]} the words and their colour; a card played for nothing (`kind` null) says so */
+function fireWord(kind, worth) {
+  const word = FIRE[kind];
+  return word ? [t('fire.' + word, worth), FIRE_INK[word] ?? YELLOW] : [t('fire.idle'), GREY];
+}
 
 /**
  * Goods that are not cards. Like a card, each is built in the frame of its shelf marker:
@@ -194,6 +212,7 @@ export class RoomScene extends Scene {
   #compute = 0;             // seconds of "thinking" left: reels race, pupils flicker
   #flash = 0;               // red screen flash when you are hit
   #pops = [];               // floating numbers: { text, p, t, color }
+  #fired = [];              // the cards that have had their say this turn: { at, text, short, color, t }
   #frozen = null;           // the calculation of the turn being resolved; null while you are still choosing
   #seq = 0;
 
@@ -368,21 +387,39 @@ export class RoomScene extends Scene {
     if (this.#atConsole) {
       this.#drawAir(renderer);
       this.#drawBadges(renderer);
-      for (const p of this.#pops) {
-        const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);
-        FontRu.plate(renderer, p.text, x, y - 7, ...p.color, 2);
+      // the turn being counted: on every card that has had its say, the number it added, in the colour of
+      // what it is; and over the card that is having its say right now, the same in words
+      for (const f of this.#fired) {
+        const [x, y] = this.#project(f.at);
+        FontRu.plate(renderer, f.short, x, y - 2, ...f.color);
+      }
+      for (const f of this.#fired) {
+        if (this.#time - f.t >= FIRE_STEP) continue;
+        const [x, y] = this.#project(f.at);
+        FontRu.plate(renderer, f.text, x, y - 15, ...f.color);
       }
     }
 
     if (this.#phase === 'shop') {
-      // a price tag under every cell that still has something in it
+      const purse = this.#run.talons;
+      // a price tag under every cell that still has something in it; one beyond your means is faded
       for (const o of this.#offers) {
         const [x, y] = this.#project(this.#shelf[o.cell].t);
-        FontRu.plate(renderer, String(o.price), x, y + 3, ...YELLOW);
+        const text = o.kind === 'mod' ? t('shop.tagMod', o.price) : o.kind === 'scrap' ? t('shop.tagScrap', o.price) : String(o.price);
+        Tip.label(renderer, text, x, y + 1, { color: COUPON, faded: o.price > purse });
       }
-      // …and beside the key that swaps the goods, what the next swap costs
-      const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t);
-      FontRu.plate(renderer, String(rerollPrice(this.#rerolls)), kx + 24, ky - 4, ...YELLOW);
+      // …beside the key that swaps the goods, what the next swap costs…
+      const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t), swap = rerollPrice(this.#rerolls);
+      Tip.label(renderer, String(swap), kx + 24, ky - 5, { color: COUPON, faded: swap > purse });
+      // …and on the counter, right under the goods, the coupons you have to pay with
+      const counter = this.#s3.node('hatch_shelf').world, [cx, cy] = this.#project([counter[12], counter[13], counter[14]]);
+      Tip.label(renderer, t('shop.purse', purse), cx, cy - 4, { color: COUPON });
+    }
+    if (this.#atConsole || this.#phase === 'shop') {
+      for (const p of this.#pops) {
+        const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);
+        FontRu.plate(renderer, p.text, x, y - 7, ...p.color, 2);
+      }
     }
     if (this.#phase === 'offer') {
       const ptr = this.#ctx.pointer;
@@ -391,9 +428,7 @@ export class RoomScene extends Scene {
     if (this.#phase === 'scrap') {
       const ptr = this.#ctx.pointer;
       for (const b of this.#scrapButtons()) {
-        const hot = b.act && ptr.inside && within(ptr, b);
-        renderer.fillRect(b.x, b.y, b.w, b.h, ...(hot ? [70, 50, 20, 240] : [20, 22, 30, 235]));
-        FontRu.drawText(renderer, b.text, Math.round(b.x + (b.w - FontRu.measure(b.text)) / 2), b.y + 4, ...(b.act ? (hot ? AMBER : GREY) : [90, 94, 104]));
+        Tip.stub(renderer, b.text, b, { color: b.color, right: b.right, faded: !b.act, hot: !!b.act && ptr.inside && within(ptr, b) });
       }
     }
     // the line at the top: what has just been said — or, while nothing is, what this program does
@@ -656,45 +691,40 @@ export class RoomScene extends Scene {
 
     const mine = this.#program.splice(0), played = mine.map(c => c.card), out = this.#calc(played, true);
     this.#frozen = this.#calc(played, false);        // the displays hold this turn's numbers until the next one
-    const STEP = 0.36, FOE_FIRE = 0.34, n = d.move.length;
+    const STEP = FIRE_STEP, n = d.move.length;
+    const read = reading(played, this.#run.mods, d.power), foeHits = out.foe.atk + out.foe.pierce > 0;
 
-    // your cards leave their places one by one, stand up over the reader and drop into it
-    const sink = CARD_H * PLAY_SCALE + 0.02;
+    // your cards have their say first, left to right, each in its own place: nothing leaves the table
+    // until the turn is counted
     mine.forEach((c, i) => {
       this.#hand[c.slot] = null;
       // an echo goes back on top of the stack: it is the first card dealt next turn
       (TYPES[c.card.t].returns ? d.draw : d.used).push(c.card);
-      this.#fly(c, this.#readerPose, PLAY_SCALE, 0.22, {
-        delay: 0.2 + i * STEP,
-        done: () => {
-          this.#fx('feed');
-          const from = [...c.node.t], dn = this.#readerDown;
-          this.#tw.add(0.16, k => { c.node.t = [from[0] + dn[0] * sink * k, from[1] + dn[1] * sink * k, from[2] + dn[2] * sink * k]; },
-                       { done: () => s3.remove(c.node) });
-        },
-      });
+      const rest = this.#slotPose[i].t, kind = read.kinds[i], dud = read.idle[i] || (kind === 'counter' && !foeHits);
+      this.#fire(() => c.node, rest, 0.15 + i * STEP, fireWord(dud ? null : kind, read.worth[i]),
+                 b => { c.node.t = [rest[0], rest[1] + 0.025 * b, rest[2]]; });
     });
 
-    // a face-down card turns over, then the machine's cards fire
-    const t1 = 0.2 + mine.length * STEP + 0.25;
+    // then the machine's, the same way; a face-down card turns over before the first of them
+    const t1 = 0.15 + mine.length * STEP + 0.15;
+    const theirs = jammed(d.move.map(m => m.card), out.you.jam), theirWorth = effective(theirs);
     d.move.forEach((m, i) => {
       if (m.card.hidden) {
-        this.#tw.after(t1 - 0.18, () => {
+        this.#tw.after(t1 - 0.12, () => {
           s3.remove(m.node);
           m.card = { ...m.card, hidden: false };
           m.node = s3.add(`foe_${this.#seq++}`, cardGeom(m.card, s3.materials), { t: this.#foeAt(i, n, 0, 0), r: this.#foePose.r, s: [FOE_SCALE, FOE_SCALE, FOE_SCALE] });
           this.#frozen = out;
         });
       }
-      this.#tw.add(0.3, k => {
-        const b = Math.sin(k * Math.PI);
-        m.node.t    = this.#foeAt(i, n, 0, 0.025 * b);
-        m.node.glow = [0.30 * b, 0.24 * b, 0.12 * b];
-      }, { delay: t1 + i * FOE_FIRE, ease: linear });
+      const missed = out.you.dodge && (m.card.t === 'atk' || m.card.t === 'pierce');
+      this.#fire(() => m.node, this.#foeAt(i, n, 0, 0), t1 + i * STEP,
+                 missed ? [t('fire.miss'), GREEN] : fireWord(m.card.t, theirWorth[i]),
+                 b => { m.node.t = this.#foeAt(i, n, 0, 0.025 * b); });
     });
 
     // and both reserves move at once
-    this.#tw.after(t1 + n * FOE_FIRE + 0.1, () => {
+    this.#tw.after(t1 + n * STEP + 0.1, () => {
       const foe0 = d.foeHp, hp0 = d.hp;
       d.foeHp = out.foe1;
       d.hp    = out.hp1;
@@ -714,8 +744,23 @@ export class RoomScene extends Scene {
         this.#setDisplay('tablo_norm', Math.round(lerp(foe0, d.foeHp, k)));
         this.#setDisplay('tablo_out', Math.round(lerp(hp0, d.hp, k)));
       });
+      // the turn is counted, and the table is cleared from both sides together: your cards go down the
+      // reader, the machine's back into its mouth
+      const LEAVE = 0.45, sink = CARD_H * PLAY_SCALE + 0.02;
+      this.#tw.after(LEAVE, () => { this.#fired = []; });
+      mine.forEach((c, i) => {
+        this.#fly(c, this.#readerPose, PLAY_SCALE, 0.18, {
+          delay: LEAVE + i * 0.06,
+          done: () => {
+            this.#fx('feed');
+            const from = [...c.node.t], dn = this.#readerDown;
+            this.#tw.add(0.14, k => { c.node.t = [from[0] + dn[0] * sink * k, from[1] + dn[1] * sink * k, from[2] + dn[2] * sink * k]; },
+                         { done: () => s3.remove(c.node) });
+          },
+        });
+      });
       d.move.forEach(m => this.#tw.move(m.node, this.#mouthPos(), this.#foePose.r, 0.25,
-                                        { delay: 0.6, done: () => s3.remove(m.node) }));
+                                        { delay: LEAVE, done: () => s3.remove(m.node) }));
       d.move = [];
       this.#tw.after(1.0, () => {
         if (d.foeHp <= 0) return this.#shiftWon();
@@ -723,6 +768,25 @@ export class RoomScene extends Scene {
         this.#startTurn();
       });
     });
+  }
+
+  /**
+   * A card on the table has its say: it comes up off its place and lights, and a word over it tells what
+   * it adds to the turn («УДАР 8»). The word goes when the next card speaks; the number stays on the card
+   * until the table is cleared, so the whole sum can be read off the table.
+   * @param {() => object} node  the card's node at that moment (a face-down card is another node once turned over)
+   * @param {number[]} at        where the card lies
+   * @param {[string, number[]]} word
+   * @param {(b: number) => void} lift  moves the card: b goes from 0 up to 1 and back
+   */
+  #fire(node, at, delay, [text, color], lift) {
+    const short = text.replace(/^[^\d+-]*/, '') || '0';          // «ДАЛЬШЕ +3» → «+3», «ВПУСТУЮ» → «0»
+    this.#tw.after(delay, () => { this.#fx('tick'); this.#fired.push({ at, text, short, color, t: this.#time }); });
+    this.#tw.add(0.3, k => {
+      const b = Math.sin(k * Math.PI);
+      lift(b);
+      node().glow = [0.30 * b, 0.24 * b, 0.12 * b];
+    }, { delay, ease: linear });
   }
 
   #discard() {
@@ -746,6 +810,7 @@ export class RoomScene extends Scene {
     this.#hand    = Array(HAND_SIZE).fill(null);
     this.#program = [];
     this.#lifted  = null;
+    this.#fired   = [];
   }
 
   #shiftWon() {
@@ -975,17 +1040,25 @@ export class RoomScene extends Scene {
       this.#syncMods();
       this.#say(t('shop.installed', t('mod.' + offer.mod.id)));
     }
-    run.talons -= offer.price;
-    this.#fx('buy');
-    this.#s3.remove(offer.node);
+    this.#pay(offer.price);
     this.#offers.splice(this.#offers.indexOf(offer), 1);
+    // the thing comes off the shelf towards you: it is yours now
+    const node = offer.node, eye = this.#camShop.pos, to = lerp3(node.t, eye, 0.8);
+    this.#tw.move(node, [to[0], to[1] - 0.3, to[2]], node.r, 0.3, { done: () => this.#s3.remove(node) });
+  }
+
+  /** Coupons leave the purse on the counter: the number goes down where you are looking. */
+  #pay(price) {
+    this.#run.talons -= price;
+    this.#fx('buy');
+    this.#pop(signed(-price), this.#above('hatch_shelf'), YELLOW);
   }
 
   /** Swap whatever is on the shelves for new goods; every swap in the same visit costs one coupon more. */
   #reroll() {
     const run = this.#run, price = rerollPrice(this.#rerolls);
     if (run.talons < price) { this.#fx('deny'); return this.#say(t('shop.noTalons', price)); }
-    run.talons -= price;
+    this.#pay(price);
     this.#rerolls++;
     this.#fx('button');
     this.#stock(0.1);
@@ -1066,8 +1139,7 @@ export class RoomScene extends Scene {
     const run = this.#run, entry = this.#marked;
     if (!entry) return this.#fx('deny');
     run.deck.splice(run.deck.indexOf(entry.card), 1);
-    run.talons -= SCRAP_PRICE;
-    this.#fx('buy');
+    this.#pay(SCRAP_PRICE);
     this.#closeScrap(t('shop.scrapped', cardName(entry.card), run.deck.length));
   }
 
@@ -1085,8 +1157,8 @@ export class RoomScene extends Scene {
   /** The two buttons under the fanned deck: confirm (once a card is pulled out) and cancel. */
   #scrapButtons() {
     return [
-      { x: 48, y: H - 34, w: 134, h: 15, text: t('scrap.confirm', SCRAP_PRICE), act: this.#marked ? () => this.#confirmScrap() : null },
-      { x: 194, y: H - 34, w: 78, h: 15, text: t('scrap.cancel'), act: () => { this.#fx('tick'); this.#closeScrap(); } },
+      { x: 34, y: H - 35, w: 140, h: 26, text: t('scrap.confirm', SCRAP_PRICE), color: STUB_NO, act: this.#marked ? () => this.#confirmScrap() : null },
+      { x: 190, y: H - 35, w: 96, h: 26, text: t('scrap.cancel'), right: true, act: () => { this.#fx('tick'); this.#closeScrap(); } },
     ];
   }
 
@@ -1115,11 +1187,14 @@ export class RoomScene extends Scene {
     const modTip = mod => ({ title: t('mod.' + mod.id), color: printColor(mod.color), text: t(`mod.${mod.id}.desc`) });
 
     if (this.#phase === 'shop') {
+      // a thing you cannot pay for says so at the bottom of its tag, where the price of a press would be
+      const short = (tg, price) => { if (run.talons < price) tg.tip.foot = t('shop.poor', price, run.talons); };
       for (const o of this.#offers) {
-        if (o.kind === 'scrap') { add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price)); continue; }
-        add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price));
+        if (o.kind === 'scrap') { short(add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price)), o.price); continue; }
+        short(add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price)), o.price);
       }
-      add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', rerollPrice(this.#rerolls)));
+      const swap = rerollPrice(this.#rerolls);
+      short(add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', swap)), swap);
       add(s3.node('hatch_bell'), t('hint.bell'), () => this.#closeShop(), t('do.close'));
       return out;
     }
@@ -1145,6 +1220,8 @@ export class RoomScene extends Scene {
       if (at >= 0 && c.card.t === 'copy') {              // carbon paper on the table says what it has turned into
         const kind = read.kinds[at];
         tip.text += '\n' + (kind ? t('text.copyNow', `${t('type.' + kind)} ${read.worth[at]}`) : t('text.copyNone'));
+      } else if (at >= 0 && read.idle[at]) {             // a boost with no card after it to take it
+        tip.text += '\n' + t('text.gearNone');
       }
       const tg = add(c.node, tip, () => (at >= 0 ? this.#toHand(c) : this.#toProgram(c)), t(at >= 0 ? 'do.back' : 'do.play'));
       if (at < 0) tg.held = c;
@@ -1445,7 +1522,9 @@ export class RoomScene extends Scene {
    * says, and a note beside each row of cards for bonuses that belong to no card (traits, modules).
    */
   #drawBadges(renderer) {
-    if (this.#phase !== 'play') return;
+    // a turn being counted keeps its notes: what the traits and the modules add is part of the sum
+    const counting = this.#phase === 'busy' && !!this.#frozen && this.#fired.length > 0;
+    if (this.#phase !== 'play' && !counting) return;
     const d = this.#duel, mods = this.#run.mods, prog = this.#program;
     const badge = (node, text, color = YELLOW) => {
       const [x, y] = this.#project(mat4.transformPoint(node.world, [CARD_W * 0.30, 0, -CARD_H / 2]));
@@ -1458,11 +1537,11 @@ export class RoomScene extends Scene {
     };
 
     // the machine's side: what its trait adds to a card, and what your interference takes off it
-    const b = this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
+    const b = counting ? this.#frozen : this.#calc(prog.map(c => c.card), false), foeHits = b.foe.atk + b.foe.pierce > 0;
     const shown = d.move.filter(m => !m.card.hidden), theirs = effective(jammed(shown.map(m => m.card), b.you.jam));
     shown.forEach((m, i) => { const plus = theirs[i] - printed(m.card); if (plus) badge(m.node, signed(plus), plus < 0 ? GREEN : YELLOW); });
     const n = d.move.length, edge = this.#foeAt(n - 1, n, 0, 0);
-    note(d.foe.trait === 'armor' ? t('note.shield', 2) : d.foe.trait === 'regen' ? t('note.heal', 2) : '',
+    if (n) note(d.foe.trait === 'armor' ? t('note.shield', 2) : d.foe.trait === 'regen' ? t('note.heal', 2) : '',
          [edge[0] + 0.13, edge[1], edge[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
@@ -1472,6 +1551,7 @@ export class RoomScene extends Scene {
       if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, '=0', RED);
       // carbon paper shows what it has turned into: the kind is the card before it, the number is here
       if (c.card.t === 'copy') return badge(c.node, '=' + worth, worth ? YELLOW : RED);
+      if (mine.idle[i]) return badge(c.node, '=0', RED);        // a boost with nothing after it
       if (worth !== c.card.v) badge(c.node, signed(worth - c.card.v));
     });
     for (const c of this.#inHand()) {

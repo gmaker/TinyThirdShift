@@ -11,8 +11,9 @@ import { Tip, printColor } from '../gfx/Tip.js';
 
 const FLAKES   = 420;
 const WALK_SEC = 3.6;
-/** Standing in front of the institute door, looking straight at it (glTF space: -Z is into the yard). */
-const DOOR_POS = [0, 1.6, -13.4];
+/** Eyes above the ground you stand on. */
+const EYE = 1.6;
+/** Looking straight at the doors (glTF space: -Z is towards the building). */
 const DOOR_ROT = [0, 0, 0, 1];
 
 /** The panel the personnel office and the settings are drawn on. */
@@ -52,7 +53,7 @@ const TITLE = [255, 214, 150], AMBER = [255, 190, 90], LIGHT = [225, 228, 240], 
 const GREEN = [150, 240, 170], RED = [255, 120, 100];
 
 /**
- * The main menu, set in the winter yard: Play walks you to the door; Perks is the personnel office, where
+ * The main menu, set on a winter night in front of the institute: Play walks you to the door; Perks is the personnel office, where
  * seniority buys what stays between runs; Settings holds the language and the sound.
  * A finished run comes back here straight into the personnel office.
  */
@@ -60,6 +61,7 @@ export class YardScene extends Scene {
   #ctx;
   /** @type {Scene3D} */ #s3;
   #cam; #cam0;
+  #foot; #top; #door;   // the way in: foot of the steps, their top, the spot in front of the doors
   #time = 0;
   #walk = -1;          // seconds into the walk, -1 = still standing
   #flakes = [];
@@ -79,11 +81,15 @@ export class YardScene extends Scene {
 
   init() {
     const s3 = this.#s3 = new Scene3D(this.#ctx.renderer, this.#ctx.assets.yard, {
-      dynamic: n => /^(swing_pivot_|fir_garland|roof_letter_)/.test(n),
+      dynamic: n => /^(fir_garland|roof_letter_)/.test(n),
     });
     s3.ambient = [0.016, 0.024, 0.055];
     s3.fog     = [0.010, 0.016, 0.040, 0.011];
     this.#cam0 = s3.camera('Camera');
+    // the way in, marked in the scene itself: the foot of the steps, their top and the spot in front of the doors
+    this.#foot = s3.pose('walk_foot').t;
+    this.#top  = s3.pose('walk_top').t;
+    this.#door = s3.pose('walk_door').t;
     this.#cam  = { ...this.#cam0 };
     this.#time = 0;
     this.#walk = -1;
@@ -108,8 +114,7 @@ export class YardScene extends Scene {
       if (f.y < 0) { f.y = 10; f.x = this.#cam.pos[0] - 14 + Math.random() * 28; }
     }
 
-    // one seat sways in the wind; the garland blinks; the dead letter sometimes catches
-    s3.node('swing_pivot_1').r = quat.fromAxisAngle([1, 0, 0], 0.22 * Math.sin(time * 1.3));
+    // the garland blinks; the dead letter sometimes catches
     s3.node('fir_garland').tint = [1, 1, 1, 0.55 + 0.45 * Math.sin(time * 2.2)];
     const dead = s3.node('roof_letter_2');
     dead.override = (Math.sin(time * 0.9) > 0.985 || Math.sin(time * 13) * Math.sin(time * 0.31) > 0.93) ? s3.materials.neon : null;
@@ -129,8 +134,11 @@ export class YardScene extends Scene {
     } else {
       this.#walk += dt;
       const k = easeInOut(Math.min(1, this.#walk / WALK_SEC));
-      const p = lerp3(this.#cam0.pos, DOOR_POS, k);
+      const foot = this.#foot, top = this.#top;
+      const p = lerp3(this.#cam0.pos, [this.#door[0], 0, this.#door[2]], k);
       p[0] = this.#cam0.pos[0] * (1 - Math.min(1, k * 2.2));       // step onto the path first
+      // the ground under your feet: level to the steps, then up them onto the porch
+      p[1] = EYE + top[1] * Math.min(1, Math.max(0, (p[2] - foot[2]) / (top[2] - foot[2])));
       p[1] += Math.sin(this.#walk * 9) * 0.035 * (1 - k);          // footsteps
       this.#cam.pos = p;
       this.#cam.rot = quat.slerp(this.#cam0.rot, DOOR_ROT, Math.min(1, k * 1.6));

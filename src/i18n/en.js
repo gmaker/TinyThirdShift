@@ -12,6 +12,7 @@ export const en = {
   'text.def': 'BLOCKS {0} DAMAGE THIS TURN',
   'text.heal': 'RESTORES {0}',
   'text.gear': '+{0} TO YOUR NEXT CARD THIS TURN',
+  'text.gearNone': 'NOTHING AFTER IT - NO USE',
   'text.pierce': '{0} DAMAGE PAST THE SHIELD',
   'text.counter': '{0} DAMAGE IF THE MACHINE STRIKES',
   'text.drain': '{0} DAMAGE, WHAT LANDS HEALS YOU',
@@ -19,7 +20,7 @@ export const en = {
   'text.copyNow': 'RIGHT NOW IT IS {0}',
   'text.copyNone': 'NOTHING TO ITS LEFT - NO USE',
   'text.ram': '{0} DAMAGE PLUS YOUR SHIELD THIS TURN',
-  'text.amp': 'ALL STRIKES +{0} FOR THIS SHIFT',
+  'text.amp': 'STRIKES AFTER IT +{0} FOR THIS SHIFT',
   // rare cards, off the books: a deck holds two of them at most
   'type.crowbar': 'CROWBAR', 'type.smoke': 'SMOKE BREAK', 'type.overload': 'OVERLOAD',
   'type.echo': 'ECHO', 'type.jam': 'STATIC', 'type.moonlight': 'SIDE JOB',
@@ -76,6 +77,10 @@ export const en = {
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
   'note.amp': '+{0} CLOCK', 'note.breach': 'NO SHIELD', 'note.dodge': 'IT MISSES', 'note.self': '-{0} YOU',
   'note.talons': '+{0} COUPON', 'note.full': 'RESERVE FULL',
+  // the word on a card that has had its say: what it added to the turn
+  'fire.hit': 'STRIKE {0}', 'fire.pierce': 'PIERCE {0}', 'fire.shield': 'SHIELD {0}', 'fire.heal': 'HEALING +{0}',
+  'fire.gear': 'NEXT +{0}', 'fire.amp': 'CLOCK +{0}', 'fire.counter': 'RECOIL {0}', 'fire.jam': 'STATIC -{0}',
+  'fire.talons': 'COUPONS +{0}', 'fire.idle': 'NO USE', 'fire.miss': 'MISSES',
 
   // the room: lines
   'say.shiftStart': '«{0}»: {1}.',
@@ -103,7 +108,8 @@ export const en = {
   'order.sub': 'TO THE THIRD SHIFT OPERATOR',
   'order.text': 'THIS QUARTER TAKE {0} PROGRAMS OFF THE|MACHINE: ONE A SHIFT, LAST THE COMMITTEE.||'
     + '1. THE MACHINE LAYS ITS CARDS ON THE TRAY.|2. YOU LAY YOURS ON THE TABLE, THEN «RUN».|'
-    + '3. IT ALL ADDS UP: ALL STRIKES LESS ALL|   SHIELD.|4. UNWANTED CARDS: TABLE, THEN «DISCARD».||'
+    + '3. CARDS PLAY IN ORDER, LEFT TO RIGHT.|4. IT ALL ADDS UP: ALL STRIKES LESS ALL|   SHIELD.|'
+    + '5. UNWANTED CARDS: TABLE, THEN «DISCARD».||'
     + 'ITS RESERVE AT ZERO - THE PROGRAM IS OFF.|YOURS AT ZERO - A REPRIMAND.|'
     + '{1} REPRIMANDS - DISMISSAL, QUARTER AGAIN.||'
     + 'CARDS AND MODULES LAST ONE QUARTER.|SENIORITY AND PERKS ARE YOURS TO KEEP.',
@@ -114,6 +120,8 @@ export const en = {
   // supply hatch
   'shop.open': 'SUPPLY: WHAT WILL IT BE? THE TICK MOVES ON.',
   'shop.noTalons': 'NOT ENOUGH COUPONS: NEED {0}.',
+  'shop.purse': 'YOUR COUPONS: {0}', 'shop.poor': 'COUPONS NEEDED: {0}. YOURS: {1}',
+  'shop.tagMod': 'MODULE {0}', 'shop.tagScrap': 'SCRAP {0}',
   'shop.toDeck': 'INTO THE DECK: {0}.',
   'shop.noSlots': 'NO FREE SLOTS FOR MODULES.',
   'shop.installed': 'INSTALLED: {0}.',
@@ -128,12 +136,12 @@ export const en = {
   'hint.reroll': 'SWAP: OTHER GOODS ON EVERY SHELF',
   'hint.bell': 'DONE: CLOSE THE HATCH AND START THE NEXT SHIFT',
   'hint.foeHidden': 'FACE DOWN: IT TURNS OVER WHEN YOU RUN',
-  'hint.start': 'RUN: PLAY THE TURN. UP TO {0} CARDS, COUNTED LEFT TO RIGHT',
+  'hint.start': 'RUN: PLAY THE TURN, UP TO {0} CARDS. YOURS GO FIRST, LEFT TO RIGHT, THEN ITS OWN',
   'hint.discard': 'DISCARD: SWAP THE CARDS LYING ON THE TABLE. DISCARDS LEFT: {0}',
   'hint.deck': 'DECK: {0} IN THE STACK, {1} PLAYED',
   'hint.foeHp': 'ITS RESERVE: BRING IT DOWN TO ZERO',
   'hint.hp': 'YOUR RESERVE: IT GOES NO HIGHER. ZERO IS A REPRIMAND',
-  'hint.reader': 'READER: YOUR CARDS GO IN HERE',
+  'hint.reader': 'READER: PLAYED CARDS GO IN HERE. THEY COME BACK WHEN THE DECK RUNS OUT',
   'hint.reprimands': 'REPRIMANDS: THE ORDER IS HERE TOO - WHAT IS ASKED OF YOU',
   'hint.mouth': 'LOUDSPEAKER. THE MACHINE TALKS THROUGH IT',
   'hint.talons': 'COUPONS: THEY BUY THINGS AT SUPPLY AFTER A SHIFT',

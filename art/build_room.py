@@ -383,11 +383,15 @@ box('phone_handset', (0.25, 0.04, 0.03), (0, 0.03, 0.105), 'bakelite', parent=ph
 for sx in (-1, 1):
     cyl(f'phone_cup_{sx:+d}', 0.032, 0.035, (sx * 0.105, 0.03, 0.092), 'bakelite', verts=8, parent=phone)
 
-TEAX, TEAY = -0.80, 0.33                           # чай в подстаканнике, ложечка
-cyl('tea_holder', 0.036, 0.06, (TEAX, TEAY, DZ + 0.03), 'chrome', verts=8)
-cyl('tea_glass', 0.03, 0.035, (TEAX, TEAY, DZ + 0.077), 'tea', verts=8)
-box('tea_handle', (0.05, 0.012, 0.045), (TEAX + 0.04, TEAY, DZ + 0.035), 'chrome')
-rod('tea_spoon', (TEAX - 0.01, TEAY, DZ + 0.07), (TEAX - 0.045, TEAY + 0.02, DZ + 0.13), 0.004, 'chrome', verts=4)
+# чай в подстаканнике, ложечка. Стакан в натуральную величину (6 см в поперечнике, 9 в высоту) и стоит
+# отдельно, между лампой и телефоном: рядом с телефоном вплотную он казался ведром
+TEAX, TEAY, TEAR = -1.00, 0.33, 0.030
+cyl('tea_holder', TEAR, 0.060, (TEAX, TEAY, DZ + 0.030), 'chrome', verts=8)               # подстаканник — на две трети стакана
+cyl('tea_glass', TEAR - 0.004, 0.022, (TEAX, TEAY, DZ + 0.071), 'tea', verts=8)           # над ним сквозь стекло виден чай
+cyl('tea_rim', TEAR - 0.004, 0.008, (TEAX, TEAY, DZ + 0.086), 'glass', verts=8)           # до краёв не долит
+cyl('tea_top', TEAR - 0.009, 0.002, (TEAX, TEAY, DZ + 0.091), 'tea', verts=8)
+box('tea_handle', (0.026, 0.008, 0.040), (TEAX + TEAR + 0.011, TEAY - 0.006, DZ + 0.032), 'chrome', rot=(0, 0, -0.5))
+rod('tea_spoon', (TEAX - 0.008, TEAY, DZ + 0.07), (TEAX - 0.034, TEAY + 0.016, DZ + 0.122), 0.003, 'chrome', verts=4)
 empty('fx_steam', (TEAX, TEAY, DZ + 0.10))
 
 ASX, ASY = -1.07, 0.55                             # пепельница, сигарета дымится
