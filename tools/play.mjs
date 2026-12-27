@@ -5,6 +5,8 @@
 // the three face-down cards of a won shift, the supply hatch and the write-off grid. It cannot see a
 // picture — only that the logic holds; but it reads every line of text the room draws and every paper
 // tag it hangs on a thing, and it has a finger as well as a mouse: a touch that looks first and presses second.
+// Between two shifts it stands in the corridor, reads the three doors and walks into one — and checks that
+// the room behind it is done up for the program on the sign.
 // It steps into the personnel office in the yard and reads the slip that says what a perk gives, and at the
 // end it watches a turn being counted card by card and pays at the hatch with the coupons on the counter.
 import { readFileSync } from 'node:fs';
@@ -19,13 +21,15 @@ globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) 
 const { W, H, Renderer } = await import('../src/gfx/Renderer.js');
 const { Scene3D }  = await import('../src/gfx/Scene3D.js');
 const { loadGlb }  = await import('../src/gfx/Gltf.js');
-const { RoomScene } = await import('../src/scenes/RoomScene.js');
+const { RoomScene, PRIZE_SLIP } = await import('../src/scenes/RoomScene.js');
 const { mat4 }     = await import('../src/math/m4.js');
 const { handPose, gridLayout, CARD_W, CARD_H, HAND } = await import('../src/game/CardMesh.js');
-const { starterDeck, SHIFTS, PRIZES, TYPES } = await import('../src/game/Rules.js');
+const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES } = await import('../src/game/Rules.js');
+const { LOOKS }    = await import('../src/game/Looks.js');
 const { FontRu }   = await import('../src/gfx/FontRu.js');
 const { Tip, tipOf } = await import('../src/gfx/Tip.js');
 const { ru }       = await import('../src/i18n/ru.js');
+const { en }       = await import('../src/i18n/en.js');
 void Renderer;
 
 // every line of text drawn in the last frame, with the row it was drawn on
@@ -53,11 +57,12 @@ const screen = {
   fillRect(x, y, w, h, r, g, b, a = 255) { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) this.setPixel(i, j, r, g, b, a); },
 };
 await Scene3D.init(gl);
-const room = await loadGlb('art/room.glb');
+const room = await loadGlb('art/room.glb'), hall = await loadGlb('art/hall.glb');
 
-let s3 = null;                                   // the scene the room builds for itself
+let s3 = null, corridor = null;                  // the scenes the room builds for itself: the room and the corridor outside it
 const updateWorld = Scene3D.prototype.updateWorld;
-Scene3D.prototype.updateWorld = function () { s3 = this; return updateWorld.call(this); };
+Scene3D.prototype.updateWorld = function () { if (this.has('door_0')) corridor = this; else s3 = this; return updateWorld.call(this); };
+const PROGRAMS = Object.keys(LOOKS), nameOf = id => ru['prog.' + id];
 
 let failed = 0, checks = 0;
 const ok = (cond, what) => { checks++; if (!cond) { failed++; console.log('FAIL', what); } };
@@ -70,7 +75,7 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   let clicks = [];
   const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, consumeClick() {}, takeClicks() { const c = clicks; clicks = []; return c; } };
   const left = [];
-  const ctx = { renderer: screen, pointer, assets: { room }, debug: { foeHp: 0, hp: 0, shift: 0, seniority: 0, trait: '', deck: '', shop: false, ...debug },
+  const ctx = { renderer: screen, pointer, assets: { room, hall }, debug: { foeHp: 0, hp: 0, shift: 0, seniority: 0, trait: '', deck: '', shop: false, prog: '', ...debug },
                 sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto: (...a) => left.push(a) };
   lines = [];
   const scene = new RoomScene(ctx);
@@ -78,9 +83,9 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   const tray = s3.pose('foe_slot').t, onTray = n => Math.hypot(n.t[1] - tray[1], n.t[2] - tray[2]) < 0.05;   // a card off the tray is one held up
   const g = {
     scene, left, s3,
-    step(sec) { for (let i = 0; i < Math.round(sec * 60); i++) { scene.update(1 / 60); if (i % 5 === 0) scene.render(screen); } lines = []; tips = []; sheets = []; scene.render(screen); },
+    step(sec) { for (let i = 0; i < Math.round(sec * 60); i++) { scene.update(1 / 60); if (i % 5 === 0) scene.render(screen); } lines = []; tips = []; sheets = []; slips = []; scene.render(screen); },
     /** What the room says: the tag of the thing pointed at, the line at the top, the status bar, and everything else. */
-    tip() { return tips[0]?.tip ?? null; },
+    tip() { return tips[0]?.tip ?? slips[0]?.tip ?? null; },         // a tag hung on a thing — or, with none out, the slip that lies by the prize card
     tagAt() { return tips[0]?.at ?? null; },
     /** The tag read as one line: «РАЗРЯД 4: НАНОСИТ 4 УРОНА». */
     hint() { const p = g.tip(); return !p ? '' : (p.title ? p.title + (p.num === '' || p.num === undefined ? '' : ' ' + p.num) + ': ' : '') + (p.text ?? ''); },
@@ -90,12 +95,12 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
     texts() { return lines.filter(l => !l.onPaper).map(l => l.text); },
     /** The cards a beaten program has dropped, left to right. */
     prizes() { return g.s3.nodesWith('prize_').filter(n => n.visible).sort((a, b) => a.t[0] - b.t[0]); },
-    /** The prize cards still face down on the tray, left to right, and the one held up to your eyes (its face shines by itself). */
-    facedown() { return g.prizes().filter(onTray); },
-    offered() { return g.prizes().find(n => !onTray(n)) ?? null; },
-    /** Turn a face-down prize over and wait for it to come up; then answer with one of the two stubs. */
-    turn(n) { g.click(g.onCard(n, 7.5, 10.5), 0.2); g.away(); g.step(1.0); return g.offered(); },
-    answer(take) { g.click(take ? TAKE : LEAVE, 0.2); g.away(); g.step(0.8); },
+    /** The prize cards that lie on the tray, left to right, and the one held up to your eyes: the one you picked. */
+    lying() { return g.prizes().filter(onTray); },
+    mine() { return g.prizes().find(n => !onTray(n)) ?? null; },
+    /** Pick a face-down prize and wait for it to come up and for the other two to turn over; then put it into the deck. */
+    pick(n) { g.click(g.onCard(n, 7.5, 10.5), 0.2); g.away(); g.step(1.4); return g.mine(); },
+    keep() { g.click(TAKE, 0.2); g.away(); g.step(0.8); },
     /** The names of the held cards, left to right, read off the hint line. */
     names() { const out = g.held().map(c => { g.hover(g.onCard(c)); g.step(0.1); return g.tip()?.title ?? ''; }); g.away(); g.step(0.5); return out; },
     px(p) { const m = g.s3.viewProj, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
@@ -108,18 +113,29 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
     click([x, y], wait = 0.5) { pointer.touch = false; clicks.push({ x, y, touch: false }); g.step(wait); },
     /** A finger: it lands, lifts, and stays where it was. */
     tap([x, y], wait = 0.5) { pointer.touch = true; pointer.inside = true; pointer.x = x; pointer.y = y; clicks.push({ x, y, touch: true }); g.step(wait); },
+    /** The corridor: is it on the screen, which doors are open (their lamps burn), where a door is, and a walk through one. */
+    inHall() { return g.status().includes(ru['status.hall']); },
+    doors() { return [...Array(DOORS).keys()].filter(k => g.hall.node(`door_lamp_${k}`).override === g.hall.materials.bulb); },
+    hpx(p) { const m = g.hall.viewProj, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+             return [Math.round(((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * 0.5 + 0.5) * W), Math.round((0.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * 0.5) * H)]; },
+    onDoor(k) { const a = g.hall.node(`door_${k}_leaf`).aabb, mid = [0, 1, 2].map(i => (a.min[i] + a.max[i]) / 2); return g.hpx(mat4.transformPoint(g.hall.node(`door_${k}_leaf`).world, mid)); },
+    onSign(k) { const w = g.hall.node(`door_sign_${k}`).world; return g.hpx([w[12], w[13], w[14]]); },
+    /** The program on the sign of door k, by its id; '' if nothing is written there. */
+    signOf(k) { const [x, y] = g.onSign(k), l = lines.find(q => !q.onPaper && Math.abs(q.y - (y - 3)) <= 1 && Math.abs(q.x + FontRu.measure(q.text) / 2 - x) <= 2); return PROGRAMS.find(id => nameOf(id) === l?.text) ?? ''; },
+    enter(k) { g.click(g.onDoor(k), 0.2); g.away(); g.step(4.5); },
     cards() { return g.s3.nodesWith('card_').filter(n => n.visible); },
     held() { return g.cards().filter(n => n.tint[3] > 0.5).sort((a, b) => a.t[0] - b.t[0]); },
     placed() { return g.cards().filter(n => n.tint[3] <= 0.5).sort((a, b) => a.t[0] - b.t[0]); },
   };
   g.s3 = s3;
+  g.hall = corridor;
   // a first night opens with the order held up to your eyes; unless that is what is being looked at, put it down
   g.step(0.4);
   if (!order && g.sheet()) g.click([160, 120], 0.1);
   return g;
 }
-/** The two stubs beside a prize card that is held up: leave it on the left, take it on the right. */
-const LEAVE = [82, H - 54], TAKE = [238, H - 54];
+/** Beside a prize card that is held up: the stub that files it on the left, the slip that says what it is on the right. */
+const TAKE = [80, H - 55], ON_SLIP = [250, 190];
 const near = (a, b, eps = 0.002) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < eps;
 
 try {
@@ -254,39 +270,46 @@ try {
       g.hover(g.onCard(n, 7.5, 10.5));
       g.step(0.5);
       ok(g.hint() === ru['hint.prize'] && g.tip().title === tipOf(ru['hint.prize']).title, `a face-down prize says "${g.hint()}"`);
-      ok(g.tip().foot === ru['tip.click'].replace('{0}', ru['do.open']), `the tag of a face-down prize ends with "${g.tip().foot}"`);
+      ok(g.tip().foot === ru['tip.click'].replace('{0}', ru['do.pick']), `the tag of a face-down prize ends with "${g.tip().foot}"`);
       ok(Math.hypot(n.t[0] - rest[0], n.t[1] - rest[1], n.t[2] - rest[2]) > 0.02, 'the prize under the pointer does not come up');
       ok(g.prizes().filter(o => o !== n).every(o => near(o.t, [o.t[0], tray.t[1], tray.t[2]])), 'a prize rose without the pointer on it');
     }
-    // all three are yours, in any order. The right one first: it comes up to your eyes and waits, the other two lie face down
-    const up = g.turn(prizes[2]), down = g.facedown();
-    ok(up && down.length === PRIZES - 1, `after turning one over: ${up ? 1 : 0} held up, ${down.length} face down`);
-    ok(up && near(up.t, handPose(cam, 0, 1, true).t, 0.004), 'the card you turned over is not held up to your eyes');
-    ok(down.every(n => near(n.t, [n.t[0], tray.t[1], tray.t[2]]) && near(n.r, tray.r, 0.01)), 'the cards still face down do not lie flat on the tray');
+    // one of the three is yours, picked blind. The right one: it comes up to your eyes, the other two turn over where they lie
+    const up = g.pick(prizes[2]), shown = g.lying();
+    ok(up && shown.length === PRIZES - 1, `after picking one: ${up ? 1 : 0} held up, ${shown.length} on the tray`);
+    ok(up && near(up.t, handPose(cam, 0, 1, true).t, 0.004), 'the card you picked is not held up to your eyes');
+    ok(shown.every(n => near(n.t, [n.t[0], tray.t[1], tray.t[2]]) && near(n.r, tray.r, 0.01)), 'the two you did not pick do not lie flat on the tray');
+    ok(shown.every(n => n.tint[0] < 0.8) && up.tint[0] === 1, 'the two you did not pick are as bright as yours');
     const what = g.hint(), names = new Set([g.tip()?.title]);
-    ok(/^[А-Я]+( \d+)?: \S/.test(what), `nothing is said about the card you turned over: "${what}"`);
+    ok(/^[А-Я]+( \d+)?: \S/.test(what), `nothing is said about the card you picked: "${what}"`);
     ok(g.tip()?.foot === ru['foot.new'] || g.tip()?.foot?.startsWith(ru['foot.have'].split('{')[0]), `the tag of the card held up ends with "${g.tip()?.foot}"`);
     ok(g.said() === ru['say.prizeOpen'].replace('{0}', what.split(':')[0]), `over the card held up the room says "${g.said()}"`);
-    ok(g.texts().includes(ru['prize.take']) && g.texts().includes(ru['prize.refuse']), 'no stubs to take the card or to leave it');
-    g.click([300, 60], 0.3);                                                    // a press past the stubs is no answer
-    ok(g.offered() === up && g.facedown().length === PRIZES - 1, 'a press past the stubs settled the card');
-    g.hover(LEAVE);
-    g.step(0.1);
-    ok(g.tip()?.title === names.values().next().value, 'the tag of the card went away with the pointer on a stub');
-    // leave this one: it goes back into the slot, and the tray says what is left
-    g.answer(false);
-    ok(!g.offered() && g.prizes().length === PRIZES - 1, 'the card you left is still there');
-    ok(g.said() === `${ru['say.prizeRefused'].replace('{0}', what.split(':')[0])} ${ru['say.prizeLeft'].replace('{0}', PRIZES - 1)}`, `after leaving a card the room says "${g.said()}"`);
-    ok(!g.s3.nodesWith('offer_').some(n => n.visible), 'the hatch opened with cards still face down');
-    // take the other two: the middle one, then the left one
-    for (let k = PRIZES - 2; k >= 0; k--) {
-      ok(g.turn(g.facedown()[k]), 'the next card cannot be turned over');
+    ok(g.texts().filter(x => x === ru['prize.take']).length === 1, 'not exactly one stub beside the card');
+    // what the card is lies on a slip beside it, and neither the slip nor the stub covers the two cards on the tray
+    const corners = n => [[0, 0], [15, 0], [0, 21], [15, 21]].map(([u, v]) => g.onCard(n, u, v));
+    const low = Math.max(...shown.flatMap(n => corners(n).map(p => p[1]))), cardBox = corners(up);
+    ok(slips.length === 1 && slips[0].box === PRIZE_SLIP && tips.length === 0, `${slips.length} slips and ${tips.length} tags out with the pointer on nothing`);
+    ok(PRIZE_SLIP.y > low && H - 70 > low, `the slip or the stub lies over the cards on the tray (they reach ${low} px down)`);
+    ok(PRIZE_SLIP.x > Math.max(...cardBox.map(p => p[0])), 'the slip lies over the card it is about');
+    // the other two say what they were and whose they are; a press on them takes nothing
+    for (const n of shown) {
+      g.hover(g.onCard(n, 7.5, 10.5));
+      g.step(0.2);
       names.add(g.tip()?.title);
-      const name = g.hint().split(':')[0];
-      g.answer(true);
-      ok(g.said().startsWith(ru['say.prizeTaken'].replace('{0}', name)), `after taking ${name} the room says "${g.said()}"`);
+      ok(g.tip()?.foot === ru['foot.missed'], `the tag of a card you did not pick ends with "${g.tip()?.foot}"`);
+      g.click(g.onCard(n, 7.5, 10.5), 0.3);
+      ok(g.mine() === up && g.lying().length === PRIZES - 1, 'a card you did not pick could be taken');
     }
     ok(names.size === PRIZES, `the three prizes are not three different kinds: ${[...names]}`);
+    g.click([300, 60], 0.3);                                                    // a press past the stub is no answer
+    g.click(ON_SLIP, 0.3);                                                      // and there is nothing to refuse it with
+    ok(g.mine() === up && g.lying().length === PRIZES - 1, 'a press past the stub settled the card');
+    g.hover(TAKE);
+    g.step(0.1);
+    ok(g.tip()?.title === names.values().next().value, 'the tag of the card went away with the pointer on the stub');
+    g.keep();
+    ok(g.said() === ru['say.prizeTaken'].replace('{0}', what.split(':')[0]), `after the stub the room says "${g.said()}"`);
+    ok(!g.s3.nodesWith('offer_').some(n => n.visible), 'the hatch opened before the cards were gone');
     g.step(4);
     ok(g.prizes().length === 0, 'the prize cards are still there after the hatch opened');
 
@@ -294,13 +317,65 @@ try {
     ok(offers.length === 4, `${offers.length} goods behind the shutter, not 4`);
     ok(g.cards().length === 0, 'cards are still held while the hatch is open');
     g.click(g.at('hatch_bell'), 0.2);
-    g.step(5);
-    ok(g.held().length >= 4, 'no hand after the hatch closed');                 // four with a program that cuts the hand
+    g.step(3);
+    // the hatch closed: you are out in the corridor, and behind each of the three doors is a program of its own
+    ok(g.inHall() && g.said() === ru['say.hall'], `after the hatch: "${g.status()}" / "${g.said()}"`);
+    ok(g.status().includes(ru['status.shift'].replace('{0}', 2).replace('{1}', SHIFTS)), `the corridor does not say which shift is next: "${g.status()}"`);
+    ok(g.held().length === 0 && !g.texts().some(x => /^[+-]\d/.test(x)), 'the table shows through into the corridor');
+    const open3 = g.doors(), signs = open3.map(k => g.signOf(k));
+    ok(open3.length === DOORS && new Set(signs).size === DOORS && signs.every(Boolean), `${open3.length} doors open, their signs: ${signs.join(', ')}`);
+    ok(signs.every(id => ['inspection', 'layoffs', 'crunch'].includes(id)), `a program that wears you down is behind a door of the second shift: ${signs}`);
+    for (const k of open3) {
+      const leaf = g.hall.node(`door_${k}_leaf`), [sx] = g.onSign(k), [dx, dy] = g.onDoor(k);
+      ok(Math.abs(sx - dx) < 9 && dy > g.onSign(k)[1] + 30, `the sign of door ${k} is not over it (${sx} and ${dx})`);
+      ok(near(leaf.override.color, LOOKS[signs[k]].door), `door ${k} is not painted the colour of the room behind it`);
+      for (const at of [g.onDoor(k), g.onSign(k)]) {
+        g.hover(at);
+        g.step(0.3);
+        const tip = g.tip();
+        ok(tip?.title === `«${nameOf(signs[k])}»` && /\d+-\d+/.test(tip.text) && tip.text.split('\n').length === 2, `door ${k} says "${g.hint()}"`);
+        ok(tip?.foot === ru['tip.click'].replace('{0}', ru['do.enter']), `the tag of door ${k} ends with "${tip?.foot}"`);
+        ok(g.tagAt().y >= 23 && g.tagAt().y + g.tagAt().h <= H, `the tag of door ${k} hangs off the screen or over the top line: ${JSON.stringify(g.tagAt())}`);
+      }
+    }
+    // every program's name, in either language, fits the plate it is written on
+    {
+      const n = g.hall.node('door_sign_1'), a = n.aabb, xs = [a.min, a.max].map(c => g.hpx(mat4.transformPoint(n.world, c))[0]), plate = Math.abs(xs[1] - xs[0]);
+      for (const id of PROGRAMS) for (const d of [ru, en]) ok(FontRu.measure(d['prog.' + id]) <= plate - 4, `"${d['prog.' + id]}" is wider than the sign it is written on (${plate} px)`);
+      ok(new Set(open3.map(k => g.onSign(k)[1])).size === 1 && g.onSign(1)[1] > 30, `the signs do not hang in one row under the top line: ${open3.map(k => g.onSign(k))}`);
+    }
+    g.click([g.onDoor(0)[0] + 50, g.onDoor(0)[1]], 0.4);                         // the wall between two doors is no door
+    ok(g.inHall() && g.doors().length === DOORS, 'a press on the wall led somewhere');
+    const picked = signs[2], look = LOOKS[picked];
+    g.click(g.onDoor(2), 0.3);
+    g.step(0.5);
+    ok(Math.abs(g.hall.node('door_2').r[1]) > 0.5 && Math.abs(g.hall.node('door_1').r[1]) < 0.01, 'the door you pressed did not swing in, or another did');
+    g.away();
+    g.step(4);
+    ok(!g.inHall() && g.status().includes(`«${nameOf(picked)}»`), `behind the door of "${picked}" the status reads "${g.status()}"`);
+    ok(g.held().length >= 4, 'no hand in the room behind the door');             // four with a program that cuts the hand
     ok(lamp(0) === m.lamp_green && blinks(1), 'the route did not move on to the second shift');
+    // the room is done up for the program: cloth, paint, wood, the lamp in the corner — and the machine itself
+    const worn = key => g.s3.nodesWith('acc_' + key).every(n => n.visible === look.extra.includes(key)) && g.s3.nodesWith('acc_' + key).length > 0;
+    ok(near(g.s3.node('desk_baize').override.color, look.baize) && near(g.s3.node('foe_ledge_felt').override.color, look.baize), 'the cloth is not the colour of this room');
+    ok(near(g.s3.node('wall_back_lo').override.color, look.wall) && near(g.s3.node('desk_top').override.color, look.wood), 'the walls or the table are not this room\'s');
+    ok(Math.abs(g.s3.node('machine').s[0] - look.wide) < 1e-6 && g.s3.nodesWith('mouth_lamp_').filter(n => n.visible).length === look.mouth, 'the machine is not built the way of this program');
+    ok(['visor', 'third', 'horns'].every(worn), `the machine of "${picked}" wears the wrong parts`);
+    g.hover(g.at('route_lamp_1'));
+    g.step(0.2);
+    ok(g.tip()?.title === `«${nameOf(picked)}»`, `the route says the second shift is "${g.hint()}"`);
+    g.hover(g.at('route_lamp_3'));
+    g.step(0.2);
+    ok(g.tip()?.title === ru['route.unknown'] && g.tip().num === `4/${SHIFTS}`, `a shift whose door is not picked yet says "${g.hint()}"`);
+    g.hover(g.at(`route_lamp_${SHIFTS - 1}`));
+    g.step(0.2);
+    ok(g.tip()?.title === `«${ru['prog.committee']}»`, `the last lamp of the route says "${g.hint()}"`);
+    g.away();
     g.hover(g.at('deck'));
     g.step(0.2);
-    ok(g.tip()?.num === 8 && g.tip().title === tipOf(ru['hint.deck']).title, `six cards and two prizes make eight, but the deck says "${g.hint()}"`);
-    console.log(`shift won: route lamp green, prizes turned over one by one (${[...names].join(', ')}; ${what.split(':')[0]} left behind), hatch opened and closed, second shift dealt`);
+    ok(g.tip()?.num === 7 && g.tip().title === tipOf(ru['hint.deck']).title, `six cards and the prize make seven, but the deck says "${g.hint()}"`);
+    console.log(`shift won: route lamp green, one prize of three picked blind (${what.split(':')[0]}; shown: ${[...names].slice(1).join(', ')}), hatch opened and closed`);
+    console.log(`corridor: doors ${signs.map(nameOf).join(', ')}; walked into "${nameOf(picked)}", its room and machine are its own; second shift dealt`);
   }
 
   // ── 3. a shift lost ─────────────────────────────────────────────────────
@@ -315,8 +390,10 @@ try {
     ok(g.s3.node('reprimand_0').visible, 'no reprimand after a lost shift');
     ok(g.s3.node('route_lamp_0').override === m.lamp_red, 'a shift lost is not red on the route');
     g.step(4);
-    ok(g.held().length >= 4, 'no hand in the shift after a lost one');
-    console.log('shift lost: reprimand on the clipboard, route lamp red, next shift dealt');
+    ok(g.inHall() && g.doors().length === DOORS && !g.s3.nodesWith('offer_').some(n => n.visible), 'a lost shift does not lead out into the corridor past the hatch');
+    g.enter(1);
+    ok(!g.inHall() && g.held().length >= 4, 'no hand in the shift after a lost one');
+    console.log('shift lost: reprimand on the clipboard, route lamp red, out into the corridor, next shift dealt');
   }
 
   // ── 4. the hatch: writing a card off ────────────────────────────────────
@@ -346,22 +423,41 @@ try {
     const g = open({ foeHp: 1, deck: 'atk9,atk8,atk7' });
     g.step(3);
     const hatchOpen = () => g.s3.nodesWith('offer_').some(n => n.visible);
-    let hatches = 0, turns = 0, prizes = 0;
-    const kinds = new Set();
-    while (!g.left.length && turns++ < 120) {
-      if (g.prizes().length) {                                                   // a prize: turn all three over, take two, leave the last
-        prizes++;
-        for (let k = 0; k < PRIZES && g.facedown().length; k++) {
-          if (!g.turn(g.facedown()[0])) break;
-          kinds.add(g.tip()?.title);
-          g.answer(k < 2);
+    let hatches = 0, turns = 0, prizes = 0, halls = 0;
+    const kinds = new Set(), met = [], status = () => g.status().match(/«(.+)»/)?.[1];
+    while (!g.left.length && turns++ < 160) {
+      if (g.inHall()) {                                                          // the corridor: read the signs, walk into one of the rooms
+        const open = g.doors(), signs = open.map(k => g.signOf(k)), last = halls === SHIFTS - 2;
+        ok(open.length === (last ? 1 : DOORS) && signs.every(Boolean) && new Set(signs).size === open.length, `corridor ${halls + 1}: doors ${open} with signs ${signs}`);
+        ok(!signs.some(id => met.includes(id)), `corridor ${halls + 1}: a program already met is behind a door again (${signs}; met ${met})`);
+        if (last) {
+          ok(signs[0] === 'committee' && open[0] === 1 && g.said() === ru['say.hallLast'], `the last corridor: door ${open[0]} with "${signs[0]}", "${g.said()}"`);
+          g.hover(g.onDoor(0));
+          g.step(0.3);
+          ok(g.tip()?.title === tipOf(ru['hint.doorShut']).title && !g.tip().foot, `a shut door says "${g.hint()}" / "${g.tip()?.foot}"`);
+          g.click(g.onDoor(0), 0.5);
+          ok(g.inHall(), 'a shut door let you in');
+          ok(g.signOf(0) === '' && g.signOf(2) === '', 'a shut door has a program on its sign');
         }
-        ok(!g.prizes().length, 'a prize is still on the tray after all three were answered');
+        const k = open[halls % open.length], id = signs[halls % open.length];
+        g.enter(k);
+        ok(!g.inHall() && status() === nameOf(id), `walked into "${id}", but the status reads "${g.status()}"`);
+        ok(near(g.s3.node('desk_baize').override?.color ?? LOOKS.ledger.baize, LOOKS[id].baize), `the room of "${id}" is not done up for it`);
+        met.push(id);
+        halls++;
+        continue;
+      }
+      if (g.prizes().length) {                                                   // a prize: pick one of the three, it goes into the deck
+        prizes++;
+        ok(g.pick(g.prizes()[prizes % PRIZES]), 'a prize cannot be picked');
+        kinds.add(g.tip()?.title);
+        g.keep();
+        ok(!g.prizes().length, 'a prize is still on the tray after yours went into the deck');
         g.step(4);
         continue;
       }
-      if (hatchOpen()) { hatches++; g.click(g.at('hatch_bell'), 0.2); g.step(5); continue; }
-      if (!g.held().length) { g.click([160, 120], 0.3); g.step(1); continue; }     // between shifts, or the quarter is over
+      if (hatchOpen()) { hatches++; g.click(g.at('hatch_bell'), 0.2); g.step(3); continue; }
+      if (!g.held().length) { g.click([160, 8], 0.3); g.step(1); continue; }       // between shifts, or the quarter is over
       for (let k = 0; k < 2 && g.held().length; k++) g.click(g.onCard(g.held()[0]));
       g.click(g.at('btn_start'), 0.2);
       g.step(10);
@@ -369,37 +465,46 @@ try {
     ok(g.left.length === 1, `the quarter never ended (${hatches} hatches, ${turns} turns)`);
     ok(hatches === SHIFTS - 1, `the hatch opened ${hatches} times in a quarter of ${SHIFTS} shifts`);
     ok(prizes === SHIFTS - 1, `${prizes} prizes in a quarter of ${SHIFTS} shifts`);
+    ok(halls === SHIFTS - 1 && new Set(met).size === SHIFTS - 1, `${halls} corridors in a quarter of ${SHIFTS} shifts; met ${met}`);
     const lit = [...Array(SHIFTS).keys()].filter(k => g.s3.node(`route_lamp_${k}`).override === g.s3.materials.lamp_green).length;
     ok(lit === SHIFTS, `${lit} of ${SHIFTS} route lamps are green after a quarter won`);
     console.log(`quarter: ${SHIFTS} shifts in ${turns} turns, ${prizes} prizes (${[...kinds].join(', ')}), ${hatches} visits to the hatch, back to the personnel office`);
+    console.log(`  rooms walked into: ledger, ${met.join(', ')}`);
   }
 
   // ── 6. the prize late in the quarter, with a rare card in it ────────────
   {
     const random = Math.random;
-    Math.random = () => 0.01;                        // the dice fall so that one of the three is rare
-    const g = open({ prize: true, shift: 6 });
-    g.step(1.5);
-    Math.random = random;
-    const prizes = g.prizes();
-    ok(prizes.length === PRIZES, `the shortcut dealt ${prizes.length} prizes`);
-    g.hover(g.onCard(prizes[0], 7.5, 10.5));
-    g.step(0.3);
-    ok(g.hint() === ru['hint.prize'], 'a rare card can be told from its back');
-    const seen = [], kept = [];
-    for (let k = PRIZES - 1; k >= 0; k--) {                                      // right to left; the rare one is taken, the plain ones are left
-      ok(g.turn(g.facedown()[k]), 'a prize cannot be turned over');
-      const name = g.tip()?.title, rare = RARE_NAMES.includes(name);
-      seen.push(name);
+    // the dice fall so that one of the three is rare. Whichever you pick, that one is yours and the other two are shown
+    const picked = [];
+    for (let k = 0; k < PRIZES; k++) {
+      Math.random = () => 0.01;
+      const g = open({ prize: true, shift: 6 });
+      g.step(1.5);
+      Math.random = random;
+      const prizes = g.prizes();
+      ok(prizes.length === PRIZES, `the shortcut dealt ${prizes.length} prizes`);
+      g.hover(g.onCard(prizes[0], 7.5, 10.5));
+      g.step(0.3);
+      ok(g.hint() === ru['hint.prize'], 'a rare card can be told from its back');
+      ok(g.pick(prizes[k]), 'a prize cannot be picked');
+      const name = g.tip()?.title, rare = RARE_NAMES.includes(name), seen = [name];
       ok(g.said().startsWith(ru['say.prizeRare'].split('{')[0]) === rare, `"${g.said()}" for a card that is ${rare ? '' : 'not '}rare`);
       ok(!!g.tip()?.rare === rare, `the tag of ${name} is ${g.tip()?.rare ? '' : 'not '}on black stock`);
-      if (rare) kept.push(name);
-      g.answer(rare);
+      for (const n of g.lying()) {
+        g.hover(g.onCard(n, 7.5, 10.5));
+        g.step(0.2);
+        seen.push(g.tip()?.title);
+        ok(!!g.tip()?.rare === RARE_NAMES.includes(g.tip()?.title), `the tag of ${g.tip()?.title}, left on the tray, is on the wrong stock`);
+      }
+      ok(seen.filter(n => RARE_NAMES.includes(n)).length === 1, `${seen.filter(n => RARE_NAMES.includes(n)).length} rare cards among ${seen.join(', ')}`);
+      g.keep();
+      g.step(4);
+      ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4 && g.prizes().length === 0, 'the hatch did not open after the prize');
+      picked.push(`${name}${rare ? ' (rare)' : ''}`);
     }
-    const rare = seen.filter(n => RARE_NAMES.includes(n)), mine = kept.join(', ') || 'nothing';
-    ok(rare.length === 1, `${rare.length} rare cards among ${seen.join(', ')}`);
-    g.step(4);
-    ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4 && g.prizes().length === 0, 'the hatch did not open after the prize');
+    ok(picked.filter(n => n.endsWith('(rare)')).length === 1, `picking each of the three in turn got ${picked.join(', ')}`);
+    const seen = picked, mine = 'each in its turn';
     console.log(`prize with a rare card: ${seen.join(', ')} - took ${mine}`);
   }
 
@@ -556,35 +661,38 @@ try {
     // a finger at the prize: a touch lifts a card and says what a second touch will do
     g = open({ prize: true });
     g.step(1.5);
-    const at = g.onCard(g.prizes()[1], 7.5, 10.5), finger = n => { const spot = g.onCard(n, 7.5, 10.5); g.tap(spot, 0.4); g.tap(spot, 0.2); g.step(1.0); };
+    const at = g.onCard(g.prizes()[1], 7.5, 10.5);
     g.tap(at, 0.5);
-    ok(g.facedown().length === PRIZES && !g.offered() && g.said() === ru['say.prize'], 'the first touch of a prize turned it over');
-    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.open']), `a touched prize ends its tag with "${g.tip()?.foot}"`);
+    ok(g.lying().length === PRIZES && !g.mine() && g.said() === ru['say.prize'], 'the first touch of a prize picked it');
+    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.pick']), `a touched prize ends its tag with "${g.tip()?.foot}"`);
     g.tap(at, 0.2);
-    g.step(1.0);
-    ok(g.offered() && g.tip()?.title && g.tip().text, `after the second touch the card held up says "${g.hint()}"`);
+    g.step(1.4);
+    ok(g.mine() && g.tip()?.title && g.tip().text, `after the second touch the card held up says "${g.hint()}"`);
     const taken = g.tip()?.title;
+    // a touch of a card you did not get reads it; another touch of it takes nothing
+    const other = g.onCard(g.lying()[0], 7.5, 10.5);
+    g.tap(other, 0.4);
+    ok(g.mine() && g.tip()?.foot === ru['foot.missed'], `a touched card you did not pick ends its tag with "${g.tip()?.foot}"`);
+    g.tap(other, 0.3);
     g.tap([300, 60], 0.3);
-    ok(g.offered(), 'a touch past the stubs settled the card');
-    g.tap(TAKE, 0.2);                                                           // a stub says what it does: one touch is enough
+    ok(g.mine() && g.lying().length === PRIZES - 1, 'a touch past the stub settled the card');
+    g.tap(TAKE, 0.2);                                                           // the stub says what it does: one touch is enough
     g.step(0.8);
-    ok(!g.offered() && g.facedown().length === PRIZES - 1, 'one touch of a stub did not take the card');
-    ok(g.said().startsWith(ru['say.prizeTaken'].split('{')[0]), `after a touch of the stub the room says "${g.said()}"`);
-    finger(g.facedown()[0]);
-    ok(g.offered(), 'a second card cannot be turned over with a finger');
-    g.tap(LEAVE, 0.2);
-    g.step(0.8);
-    ok(!g.offered() && g.facedown().length === 1, 'one touch of the other stub did not leave the card');
-    finger(g.facedown()[0]);
-    g.tap(TAKE, 0.2);
+    ok(!g.mine() && g.said().startsWith(ru['say.prizeTaken'].split('{')[0]), `after a touch of the stub the room says "${g.said()}"`);
     g.step(5);
-    ok(g.prizes().length === 0 && g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after the last card');
+    ok(g.prizes().length === 0 && g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after the card went into the deck');
     // …and at the hatch: a touch of the bell reads it, the next rings it
     g.tap(g.at('hatch_bell'), 0.4);
     ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4 && g.tip()?.title === tipOf(ru['hint.bell']).title, 'the first touch of the bell closed the hatch');
     g.tap(g.at('hatch_bell'), 0.2);
-    g.step(5);
-    ok(g.held().length >= 4, 'the second touch of the bell did not close the hatch');
+    g.step(3);
+    ok(g.inHall(), 'the second touch of the bell did not close the hatch');
+    // …and in the corridor: a touch of a door reads it, the next one walks in
+    g.tap(g.onDoor(1), 0.4);
+    ok(g.inHall() && g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.enter']) && Math.abs(g.hall.node('door_1').r[1]) < 0.01, `the first touch of a door: "${g.tip()?.foot}"`);
+    g.tap(g.onDoor(1), 0.2);
+    g.step(4.5);
+    ok(!g.inHall() && g.held().length >= 4, 'the second touch of a door did not lead into the room');
     console.log(`order read and put down; a finger looks first and presses second (cards, button, prize ${taken}, bell); empty turn played; deck of ${size} spread; "${formula}"`);
   }
 
@@ -785,6 +893,28 @@ try {
     ok(Math.abs(start[1] - 1.6) < 0.01, `the menu looks from ${start[1]} m`);
     Scene3D.prototype.draw = draw;
     console.log(`forecourt: ${treads.length - 1} steps and the porch ${top[1].toFixed(2)} m up; walked ${(frames / 60).toFixed(2)} s, eyes ${low.toFixed(2)}..${high.toFixed(2)} m over the stone`);
+  }
+
+  // ── 12. the test links: straight into the corridor, straight into a program's room ──
+  {
+    let g = open({ hall: true });
+    g.step(2);
+    ok(g.inHall() && g.doors().length === DOORS && g.held().length === 0, `?hall: "${g.status()}", ${g.doors().length} doors`);
+    g = open({ hall: true, shift: SHIFTS - 1 });
+    g.step(2);
+    ok(g.inHall() && g.doors().length === 1 && g.signOf(1) === 'committee', `?hall&shift=${SHIFTS - 1}: doors ${g.doors()}, the sign "${g.signOf(1)}"`);
+    g.enter(1);
+    ok(!g.inHall() && g.status().includes(`«${ru['prog.committee']}»`) && g.status().includes(ru['status.shift'].replace('{0}', SHIFTS).replace('{1}', SHIFTS)), `behind the last door: "${g.status()}"`);
+    ok(g.s3.nodesWith('acc_third').every(n => n.visible) && near(g.s3.node('desk_baize').override.color, LOOKS.committee.baize), 'the commission sits in a room like any other');
+    for (const id of PROGRAMS) {
+      g = open({ prog: id, shift: 5 });
+      g.step(3);
+      const look = LOOKS[id], cloth = g.s3.node('desk_baize').override;
+      ok(g.status().includes(`«${nameOf(id)}»`) && g.held().length >= 4, `?prog=${id}: "${g.status()}", ${g.held().length} cards`);
+      ok(id === 'ledger' ? cloth === null : near(cloth.color, look.baize), `?prog=${id}: the cloth is not this room's`);
+      ok(g.s3.nodesWith('mouth_lamp_').filter(n => n.visible).length === look.mouth && ['visor', 'third', 'horns'].every(key => g.s3.nodesWith('acc_' + key).every(n => n.visible === look.extra.includes(key))), `?prog=${id}: the machine is not built its way`);
+    }
+    console.log(`test links: ?hall, ?hall&shift=${SHIFTS - 1} (the commission's door), ?prog=… for all ${PROGRAMS.length} rooms`);
   }
 } catch (e) {
   failed++;

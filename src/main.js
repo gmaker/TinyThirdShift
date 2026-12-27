@@ -17,7 +17,7 @@ const canvas   = document.getElementById('canvas');
 const renderer = await Renderer.create(canvas);
 await Scene3D.init(renderer.gl);
 
-const [yard, room] = await Promise.all([loadGlb('art/yard.glb'), loadGlb('art/room.glb')]);
+const [yard, room, hall] = await Promise.all([loadGlb('art/yard.glb'), loadGlb('art/room.glb'), loadGlb('art/hall.glb')]);
 const scenes = new SceneManager();
 const params = new URLSearchParams(location.search);
 const voice  = new Voice();
@@ -33,10 +33,10 @@ for (const ev of ['pointerdown', 'pointerup', 'touchend', 'keydown']) window.add
 const ctx = {
   renderer,
   pointer: new Pointer(canvas),
-  assets: { yard, room },
+  assets: { yard, room, hall },
   voice,
   sfx,
-  /** Dev switches from the URL: ?foe=5 gives every program 5 points, ?hp=3 gives you 3, ?shift=8 starts at the boss, ?seniority=30 fills the purse. */
+  /** Dev switches from the URL (all of them with ?scene=room): ?foe=5 gives every program 5 points, ?hp=3 gives you 3, ?shift=8 starts at the boss, ?seniority=30 fills the purse. */
   debug: {
     foeHp: Number(params.get('foe')) || 0, hp: Number(params.get('hp')) || 0,
     shift: Number(params.get('shift')) || 0, seniority: Number(params.get('seniority')) || 0,
@@ -44,6 +44,8 @@ const ctx = {
     deck: params.get('deck') || '',            // ?deck=def5,ram3,echo4,jam2,atk4 plays with exactly these cards
     shop: params.has('shop'),                  // ?shop opens the supply hatch at once, with coupons to spend
     prize: params.has('prize'),                // ?prize deals the three face-down cards of a won shift at once (?shift=5 for a later one)
+    hall: params.has('hall'),                  // ?hall opens the corridor at once: the doors after that shift (?hall&shift=7 — the commission's)
+    prog: params.get('prog') || '',            // ?prog=audit starts in that program's room (?prog=audit&shift=5 — as it stands on the fifth shift)
   },
   /**
    * @param {'yard'|'room'} name

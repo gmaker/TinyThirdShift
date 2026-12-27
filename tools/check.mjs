@@ -1,11 +1,13 @@
 // Checks that need no browser: run with `node tools/check.mjs` from the game folder.
 //  1. every text key used in the code exists in both dictionaries, and the dictionaries match; a line fits the screen,
 //     a tag's text fits its tag, the order fits its sheet
-//  2. every scene object the code asks for by name exists in art/room.glb
+//  2. every scene object the code asks for by name exists in art/room.glb; the corridor (art/hall.glb) has its
+//     doors, signs, lamps and cameras; every program has a room of its own look and no two doors are painted alike
 //  3. the supply cabinet: goods stand upright facing the camera; the fanned deck faces you and fits the frame
 //  4. the cards: every kind has a face, a colour and a place in the write-off layout; the kinds that work together add up;
 //     a quarter starts with plain cards only, the other kinds come in shift by shift, rare ones stay rare;
-//     the first four programs are light ones with small reserves, the ones that wear you down come later
+//     only the first shift is a walk, the ones that wear you down come later; between two shifts there are
+//     three doors, never a program already met, and a program passed by is stronger when it turns up again
 //  5. the table as the player sees it: the hand is in the frame and every card of it can be told apart,
 //     the places for cards, the machine's tray and the instruments are on screen and the hand covers none of them
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -16,11 +18,13 @@ import { en } from '../src/i18n/en.js';
 import { t, setLang } from '../src/i18n/I18n.js';
 import {
   MODS, PERKS, TYPES, SHIFTS, PRIZES, RARE_LIMIT, OVERLOAD_BACKFIRE, reading, tally, foeTally, jammed, resolve, effective, printed,
-  shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp,
+  shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
 } from '../src/game/Rules.js';
+import { LOOKS, lookOf } from '../src/game/Looks.js';
 import { ICON, cardGeom, handPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
 import { Tip, tipOf, wrap, WRAP, slipWrap } from '../src/gfx/Tip.js';
 import { perkSlip, PERK_SLIP } from '../src/scenes/YardScene.js';
+import { PRIZE_SLIP } from '../src/scenes/RoomScene.js';
 import { FontRu } from '../src/gfx/FontRu.js';
 import { W as SCREEN_W } from '../src/gfx/Renderer.js';
 
@@ -99,6 +103,41 @@ const mats = new Set(gltf.materials.map(m => m.name));
 for (const m of room.matchAll(/\bm(?:aterials)?\.([a-z_]+)\b/g)) if (/^(lamp_|seg_|suit_|chrome|metal|paper|card|ink)/.test(m[1])) ok(mats.has(m[1]), `room.glb has no material "${m[1]}"`);
 console.log(`scene: ${asked.size} objects, ${lights.size} lights, ${mats.size} materials looked up`);
 
+{ // the corridor: what Hall.js asks of art/hall.glb — it builds the names, so they are listed here
+  const file = readFileSync('art/hall.glb'), hall = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8'));
+  const has = new Map(hall.nodes.map(n => [n.name, n])), hallMats = new Set(hall.materials.map(m => m.name));
+  ok(has.get('Cam_hall')?.camera !== undefined, 'hall.glb has no camera "Cam_hall"');
+  for (let k = 0; k < DOORS; k++) {
+    for (const name of [`door_${k}`, `door_${k}_leaf`, `door_sign_${k}`, `door_lamp_${k}`]) ok(has.has(name), `hall.glb has no object "${name}"`);
+    for (const name of [`L_door_${k}`, `L_inside_${k}`]) ok(has.get(name)?.extensions?.KHR_lights_punctual, `hall.glb has no light "${name}"`);
+    ok(has.get(`Cam_door_${k}`)?.camera !== undefined, `hall.glb has no camera "Cam_door_${k}"`);
+    ok(hall.nodes[has.get(`door_${k}`)?.children?.find(c => hall.nodes[c].name === `door_${k}_leaf`)] !== undefined, `the leaf of door ${k} does not hang on its hinge`);
+  }
+  ok(!has.has(`door_${DOORS}`), `hall.glb has more than ${DOORS} doors`);
+  for (const m of ['bulb', 'lamp_off', 'door_shut']) ok(hallMats.has(m), `hall.glb has no material "${m}"`);
+  ok(hall.nodes.filter(n => n.extensions?.KHR_lights_punctual).length <= 8, 'the corridor has more lights than the shader takes');
+
+  // a room of its own for every program, and a door to it that cannot be taken for another
+  const programs = Object.keys(ru).filter(k => k.startsWith('prog.')).map(k => k.slice(5)), far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const rgb = c => Array.isArray(c) && c.length === 3 && c.every(v => v >= 0 && v <= 1.5);
+  for (const id of programs) {
+    const p = LOOKS[id];
+    ok(p && lookOf(id) === p, `the program "${id}" has no look of its own`);
+    if (!p) continue;
+    ok(['wall', 'baize', 'wood', 'lamp', 'door', 'body'].every(key => rgb(p[key])), `the look of "${id}" lacks a colour`);
+    ok(p.eyes?.length === 2 && [3, 5, 7].includes(p.mouth) && p.wide > 0.8 && p.wide < 1.2 && p.spin > 0, `the machine of "${id}" is not one the scene can build`);
+    for (const key of p.extra) ok(gltf.nodes.some(n => n.name.startsWith('acc_' + key)), `room.glb has no part "${key}" for the machine of "${id}"`);
+    ok(Math.max(...p.baize) <= 0.25, `the cloth of "${id}" is so bright the cards will not stand out on it`);
+    for (const other of programs) if (other < id && LOOKS[other]) {
+      ok(far(p.door, LOOKS[other].door) > 0.09, `the doors of "${id}" and "${other}" are painted alike`);
+      ok(far(p.baize, LOOKS[other].baize) > 0.05, `the cloth of "${id}" and of "${other}" is the same`);
+    }
+  }
+  ok(Object.keys(LOOKS).every(id => programs.includes(id)), 'there is a look for a program that does not exist');
+  for (const n of ['wall_back_lo', 'wall_left_lo', 'wall_right_below', 'desk_baize', 'foe_ledge_felt', 'desk_top', 'glamp_shade']) ok(nodes.has(n), `room.glb has no "${n}" to paint`);
+  console.log(`corridor: ${DOORS} doors with signs, lamps and cameras; ${programs.length} programs, each with a room and a door of its own`);
+}
+
 // 3 ── the supply cabinet
 const pose = name => ({ t: nodes.get(name).translation ?? [0, 0, 0], r: nodes.get(name).rotation ?? [0, 0, 0, 1] });
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -174,12 +213,25 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
   same(reading([c('def', 3), c('copy', 0)]).kinds, ['def', 'def'], 'carbon paper after a shield is a shield');
   same(reading([c('gear', 2), c('atk', 3), c('copy', 0)]).worth, [2, 5, 3], 'carbon paper repeats the printed number, not the boost on top of it');
   same(reading([c('copy', 0), c('atk', 5)]).worth, [0, 5], 'carbon paper played first is worth nothing');
+  same(reading([c('atk', 5), c('copy', 0), c('copy', 0), c('copy', 0)]).worth, [5, 5, 10, 20], 'carbon papers in a row add up: each next sheet is worth twice the one before');
+  same(reading([c('atk', 5), c('copy', 0), c('def', 3), c('copy', 0)]).worth, [5, 5, 3, 3], 'carbon papers that are not in a row do not add up');
+  same(reading([c('gear', 2), c('copy', 0), c('copy', 0), c('atk', 3)]).worth, [2, 2, 4, 11], 'two carbon papers after a boost boost twice over');
+  same(reading([c('copy', 0), c('copy', 0)]).idle, [true, true], 'carbon papers with nothing to copy are worth nothing, however many');
   same(reading([c('amp', 1), c('copy', 0)]).power, 2, 'carbon paper after an overclock overclocks as much again');
   ok(TYPES.copy.blank && kinds.filter(k => TYPES[k].blank).length === 1, 'only carbon paper goes without a number');
   ok(weakest([c('copy', 0), c('atk', 4), c('def', 5)]).t === 'atk', 'a bot would write off carbon paper for having no number');
   same(tally([c('def', 5), c('ram', 2)]).atk, 7, 'a ram strikes for its number plus the shield');
   same(tally([c('ram', 2), c('def', 5), c('copy', 0)], ['ground']).atk, 13, 'a ram counts every shield of the turn, whatever the order');
   same(tally([c('amp', 2), c('atk', 3)], [], 1), { ...tally([]), atk: 6, power: 3 }, 'overclock adds to strikes after it and stays');
+  // the mirror module: half of what the shield stopped goes back, rounded down — and nothing without the module
+  {
+    const strike = n => tally([c('atk', n)]), wall = (n, mods) => tally([c('def', n)], mods);
+    same(mirrored(wall(5, ['mirror']), strike(7)), 2, 'a shield of 5 against a strike of 7 sends back half of 5, rounded down');
+    same(mirrored(wall(8, ['mirror']), strike(3)), 1, 'a shield of 8 against a strike of 3 sends back half of 3, rounded down');
+    same(mirrored(wall(8, ['mirror']), strike(1)), 0, 'half of one point stopped is nothing');
+    same(mirrored(wall(8, []), strike(6)), 0, 'without the module nothing goes back');
+    same(resolve(wall(6, ['mirror']), strike(6)).dmgFoe, 3, 'what the mirror sends back is damage to the machine');
+  }
   same(tally([c('gear', 3), c('amp', 2), c('atk', 3)]).power, 2, 'a boost does not make an overclock bigger');
   same(tally([c('atk', 3), c('copy', 0), c('copy', 0)], ['combo']).extra, 5, 'carbon papers keep a streak of one kind going');
 
@@ -210,7 +262,8 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
   ok(['atk', 'def', 'heal', 'gear'].every(k => start.some(x => x.t === k)), 'the starting deck lacks one of the plain kinds');
   ok(start.filter(x => x.t === 'gear').length >= 2, 'the starting deck has no boosts to hit harder with');
 
-  // the quarter as it is lined up: four shifts to be won on the deck you were handed, then the ones that take work
+  // the quarter as it is lined up: one shift to be won, then three that bite but are short and never wear you
+  // down, then the ones that take a deck put together on the way
   {
     const hit = Math.max(...start.flatMap((a, i) => start.map((b, j) => (i === j ? 0 : tally([a, b]).atk))));
     const light = new Set([null, 'hidden', 'cut', 'triple', 'pierce', 'rage', 'grow']), late = {};
@@ -218,15 +271,51 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
       const foes = makeEnemies(1), traits = foes.map(f => f.trait);
       ok(foes.length === SHIFTS && new Set(foes.map(f => f.id)).size === SHIFTS, `a quarter of ${foes.length} programs, some of them twice`);
       ok(traits[0] === null && traits[SHIFTS - 1] === 'triple', 'the quarter does not run from the plain program to the commission');
+      // what a program throws at you in a turn, on average, and at the very worst (a rage adds 2 a card, growth 2)
+      const threat = f => (f.lo + f.hi) / 2 * (f.trait === 'triple' ? 3 : 2);
+      const worst = f => (f.hi + (f.trait === 'rage' || f.trait === 'grow' ? 2 : 0)) * (f.trait === 'triple' ? 3 : 2);
       foes.slice(0, 4).forEach((f, i) => {
         ok(light.has(f.trait), `shift ${i + 1} is against a program that wears you down (${f.trait})`);
         ok(f.hp <= hit * 2.5, `shift ${i + 1}: a reserve of ${f.hp} is more than three good turns of the starting deck (${hit} a turn)`);
-        ok(f.hi * 2 <= maxHp([], {}) / 2, `shift ${i + 1}: two cards of ${f.hi} take more than half your reserve`);
+        ok(worst(f) < maxHp([], {}), `shift ${i + 1}: one turn of "${f.id}" can take the whole reserve (${worst(f)})`);
       });
-      ok(foes[4].hp > foes[3].hp * 0.99 && foes[4].hi > foes[3].hi, 'the fifth shift is no harder than the fourth');
+      ok(foes[0].hi * 2 <= maxHp([], {}) / 2, `the first shift: two cards of ${foes[0].hi} take more than half your reserve`);
+      ok(threat(foes[1]) >= threat(foes[0]) * 1.3, `the second shift (${threat(foes[1])} a turn) is as easy as the first (${threat(foes[0])})`);
+      ok(foes[4].hp > foes[3].hp * 0.9 && foes[4].hi >= foes[3].hi, 'the fifth shift is easier than the fourth');
       for (const tr of traits.slice(4, SHIFTS - 1)) late[tr] = (late[tr] ?? 0) + 1;
     }
     ok(late.armor > 50 && late.regen > 50, `the programs that wear you down hardly ever turn up: ${JSON.stringify(late)}`);
+
+    // the corridor between two shifts: one door before the first shift and the last, three in between —
+    // three different programs, none already met; whichever doors are opened, the quarter never runs out of them
+    for (let k = 0; k < 2000; k++) {
+      const met = [];
+      for (let shift = 0; shift < SHIFTS; shift++) {
+        const doors = doorChoices(shift, met, 1), ids = doors.map(d => d.id), edge = shift === 0 || shift === SHIFTS - 1;
+        ok(doors.length === (edge ? 1 : DOORS) && new Set(ids).size === doors.length, `before shift ${shift + 1} the doors are ${ids}`);
+        ok(!ids.some(id => met.includes(id)), `before shift ${shift + 1} a program already met is behind a door (${ids}; met ${met})`);
+        ok(doors.every(d => d.hp === programOf(d.id, shift, 1).hp && d.hi === programOf(d.id, shift, 1).hi), `a door of shift ${shift + 1} is not as strong as the shift`);
+        met.push(ids[(k + shift) % ids.length]);
+      }
+      ok(met[0] === 'ledger' && met[SHIFTS - 1] === 'committee', `the quarter runs from "${met[0]}" to "${met[SHIFTS - 1]}"`);
+    }
+    // a program you pass by may be behind a door again — and it has grown by then
+    for (const id of ['inspection', 'layoffs', 'crunch']) {
+      const early = programOf(id, 1, 1), late2 = programOf(id, 5, 1);
+      ok(late2.hp > early.hp && late2.hi > early.hi, `"${id}" is no stronger on the sixth shift than on the second`);
+    }
+    ok(programOf('nobody', 3, 1) === null, 'a program that does not exist can be asked for');
+    ok(programOf('committee', SHIFTS - 1, 2).hp > programOf('committee', SHIFTS - 1, 1).hp, 'the commission of the second quarter is no stronger');
+    // what a door says of itself fits its tag, for every program and every trait
+    for (const lang of ['ru', 'en']) {
+      setLang(lang);
+      for (const id of Object.keys(LOOKS)) {
+        const p = programOf(id, SHIFTS - 1, 3), tip = { title: `«${t('prog.' + id)}»`, text: t('trait.' + (p.trait ?? 'plain')) + '\n' + t('door.stats', p.hp, p.lo, p.hi), foot: t('tip.click', t('do.enter')) };
+        const size = Tip.measure(tip);
+        ok(size.lines.length <= 3 && size.w <= 180 && size.h <= 60, `${lang}: the tag of the door of "${id}" is ${size.w}x${size.h}, ${size.lines.length} lines`);
+      }
+    }
+    setLang('ru');
     console.log(`quarter: best turn of the starting deck ${hit}; reserves ${makeEnemies(1).map(f => f.hp).join(' ')}`);
   }
   const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], crowbar: [3, 5],
@@ -283,8 +372,7 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
       ok(!/\{\d\}/.test(text), `${lang}: "${text}" has a hole in it`);
       ok(lines.length <= 2 && lines.every(l => l.length <= WRAP), `${lang}: the tag of "${k}" does not hold "${text}" (${lines.length} lines)`);
       const name = TYPES[k].blank ? t('type.' + k) : `${t('type.' + k)} 12`;
-      const more = ' ' + t('say.prizeLeft', 2);
-      for (const line of [t('say.prizeOpen', name), t('say.prizeRare', name), t('say.prizeTaken', name) + more, t('say.prizeRefused', name) + more,
+      for (const line of [t('say.prize'), t('say.prizeOpen', name), t('say.prizeRare', name), t('say.prizeTaken', name),
                           t('shop.toDeck', name), t('shop.scrapped', name, 30)]) {
         ok(line.length <= 53, `${lang}: "${line}" is ${line.length} chars`);
       }
@@ -295,6 +383,17 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
     }
     const now = wrap(t('text.copy') + '\n' + t('text.copyNow', `${t('type.overload')} 14`));
     ok(now.length <= 3 && now.every(l => l.length <= WRAP), `${lang}: carbon paper cannot say what it has turned into (${now})`);
+    // the slip beside a prize card holds whatever a card has to say, and whether the deck has such cards
+    {
+      const room = slipWrap(PRIZE_SLIP.w), inner = PRIZE_SLIP.w - 12, body = Math.floor((PRIZE_SLIP.h - 2 - 11 - 4 - 12) / 9);
+      for (const k of kinds) for (const foot of [t('foot.have', 12), t('foot.new')]) {
+        const tip = { title: t('type.' + k), num: TYPES[k].blank ? '' : 12, text: t('text.' + k, 12, OVERLOAD_BACKFIRE), foot };
+        const { lines, num } = Tip.measure(tip, room);
+        ok(lines.length <= body && lines.every(l => l.length <= room), `${lang}: the prize slip of "${k}" takes ${lines.length} lines of ${body} (${lines.join(' / ')})`);
+        ok(FontRu.measure(tip.title) + 8 + FontRu.measure(num) <= inner && FontRu.measure(foot) <= inner, `${lang}: the prize slip does not hold "${tip.title} ${num}" or "${foot}"`);
+      }
+      ok(PRIZE_SLIP.x + PRIZE_SLIP.w <= SCREEN_W && PRIZE_SLIP.y + PRIZE_SLIP.h <= 240, 'the prize slip hangs off the screen');
+    }
     // the slip in the personnel office holds whatever a perk has to say: at every level, rich or poor, mouse or finger
     const room = slipWrap(PERK_SLIP.w), inner = PERK_SLIP.w - 12, body = Math.floor((PERK_SLIP.h - 2 - 11 - 4 - 12) / 9);
     const slipFits = (tip, what) => {

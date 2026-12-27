@@ -1,5 +1,6 @@
 import { Scene }       from './Scene.js';
 import { Scene3D }     from '../gfx/Scene3D.js';
+import { Hall }        from './Hall.js';
 import { FontRu }      from '../gfx/FontRu.js';
 import { Tip, tipOf, printColor } from '../gfx/Tip.js';
 import { GeomBuilder } from '../gfx/Geom.js';
@@ -8,15 +9,16 @@ import { mat4, quat, lerp, lerp3 } from '../math/m4.js';
 import { Tweens, easeOut, linear } from '../game/Tween.js';
 import { cardGeom, handPose, gridLayout, CARD_W, CARD_H } from '../game/CardMesh.js';
 import { Save }        from '../game/Save.js';
+import { LOOKS, lookOf } from '../game/Looks.js';
 import { t }           from '../i18n/I18n.js';
 import {
   HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE,
-  makeEnemies, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, settle, effective, reading, printed, TYPES,
+  doorChoices, programOf, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, mirrored, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
 
 /** Nodes that move, blink or change material at runtime (everything else is baked into one mesh). */
-const DYNAMIC = /^(machine$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_|play_mark_\d|route_lamp_\d|rack_reel_|rack_lamp_)/;
+const DYNAMIC = /^(machine$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_|play_mark_\d|route_lamp_\d|rack_reel_|rack_lamp_|wall_(back|front|left)_lo$|wall_right_(below|side_[ab]_lo)$|desk_baize$|foe_ledge_felt$|desk_top$|desk_pedestal_|glamp_shade$)/;
 
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgecd', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd', '-': 'g' };
 
@@ -29,6 +31,8 @@ const PLAY_SCALE = 1.6, FOE_SCALE = 1.75, FOE_STEP = 0.24, DECK_SCALE = 1.45;
 const HAND_GLOW = 0.78;
 /** A face-down prize card comes this far off the tray under the pointer. */
 const PRIZE_LIFT = 0.03;
+/** How dark the two prize cards you did not pick lie on the tray. */
+const MISSED_SHADE = 0.5;
 
 /** The machine's face: brows tilt (radians, left brow; the right one mirrors) and lift (metres), pupils change colour. */
 const MOODS = {
@@ -55,23 +59,6 @@ const STANCE = {
 };
 /** How far back it can go and how dark it gets there: the box is shaded by how close it stands. */
 const FAR_Z = -0.30, NEAR_Z = 0.30, FAR_SHADE = 0.2;
-
-/**
- * Every program is a different machine: casing colour, eye sizes (left, right), how the brows sit at rest
- * (tilt in radians, lift in metres) and how fast the reels idle.
- */
-const PERSONAS = {
-  ledger:     { body: [1.00, 1.00, 1.00], eyes: [1.00, 1.00], brow: 0,     browLift: 0,      spin: 1.3 },
-  audit:      { body: [0.72, 0.88, 1.12], eyes: [0.78, 0.78], brow: -0.08, browLift: -0.010, spin: 0.8 },
-  crunch:     { body: [1.22, 0.84, 0.68], eyes: [1.10, 1.10], brow: -0.14, browLift: 0,      spin: 3.5 },
-  service:    { body: [0.78, 1.06, 0.84], eyes: [1.00, 1.00], brow: 0.14,  browLift: 0.010,  spin: 0.6 },
-  optimizer:  { body: [1.06, 1.06, 0.78], eyes: [1.20, 0.72], brow: 0,     browLift: 0.005,  spin: 2.0 },
-  inspection: { body: [0.84, 0.78, 1.02], eyes: [0.70, 0.70], brow: 0,     browLift: -0.030, spin: 1.0 },
-  layoffs:    { body: [0.58, 0.60, 0.66], eyes: [0.90, 0.90], brow: -0.12, browLift: -0.015, spin: 1.0 },
-  stocktake:  { body: [1.12, 1.00, 0.72], eyes: [0.85, 1.15], brow: 0.06,  browLift: 0,      spin: 1.6 },
-  deadline:   { body: [1.28, 0.74, 0.58], eyes: [1.15, 1.15], brow: -0.20, browLift: 0,      spin: 4.5 },
-  committee:  { body: [0.62, 0.50, 0.72], eyes: [1.25, 1.25], brow: -0.10, browLift: -0.010, spin: 0.9 },
-};
 
 /** Cards on the shelves behind the shutter are shown large; goods stand where the scene's shelf_slot_N markers say. */
 const SHELF_CARD = 1.25;
@@ -148,8 +135,15 @@ function cardTip(card, mats, foot) {
            text: t('text.' + card.t, card.v, OVERLOAD_BACKFIRE), foot };
 }
 const TRAIT_INK = [176, 138, 84];
-/** The bands on the two stubs beside a prize card: take it, leave it. */
+/** What is written on the sign over a door. */
+const SIGN_INK = [26, 24, 22];
+/** The bands on a stub: one that takes or keeps, one that throws away. */
 const STUB_YES = [70, 128, 76], STUB_NO = [150, 64, 52];
+/**
+ * Where the slip of the prize card you picked lies: right of the card, under the displays — a tag hung on
+ * the card itself would cover the two cards on the tray that are there to be looked at.
+ */
+export const PRIZE_SLIP = { x: 190, y: 166, w: 126, h: 58 };
 /** Is the point inside the rectangle? */
 const within = (p, b) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h;
 
@@ -157,9 +151,11 @@ const within = (p, b) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.
  * The machine room. You hang over a gaming table; across it, in the dark, stands the machine — a box with
  * tape reels for eyes and a loudspeaker for a mouth, a different one for every program. It deals its cards
  * onto the tray, leans in to strike and backs away to defend. One duel per shift, eight shifts to a quarter.
+ * Between two shifts you are out in the corridor ('hall', see Hall.js): three doors, a program of its own
+ * behind each, and the room you walk into is done up for it — the paint, the cloth, the machine (Looks.js).
  * Phases: 'busy' (animation running) → 'play' (⇄ 'deck': your deck spread out to look at) → 'prize' (a beaten
- * program has dropped three cards face down: turn any of them over) ⇄ 'offer' (the one you turned over is
- * held up: take it or leave it) → 'shop' (⇄ 'scrap': picking a card to write off) → … → 'over' (click returns to the main menu).
+ * program has dropped three cards face down: one of them is yours, pick it) → 'taken' (the one you picked is
+ * held up for you to read, the other two lie face up to show what you did not get) → 'shop' (⇄ 'scrap': picking a card to write off) → 'hall' (the corridor: pick a door) → … → 'over' (click returns to the main menu).
  *
  * Whatever the pointer is on says what it is with a paper tag (see Tip.js). A mouse hovers and clicks; a
  * finger has nothing to hover with, so its first touch of a thing brings the tag out and the second one
@@ -183,7 +179,12 @@ export class RoomScene extends Scene {
   #eyes = []; #brows = []; #pupils = []; #wells = []; #mouth = [];
   #miniEyes = [];           // the little machine over its column of the scoreboard looks the way the big one does
   #spin = 0; #tilt = 0; #lift = 0;
-  #machine; #parts = []; #persona = PERSONAS.ledger;
+  #machine; #parts = []; #persona = LOOKS.ledger;
+  /** @type {Hall} */ #hall;
+  #inHall = false;          // the corridor is what is on the screen
+  #fade = 0;                // how dark the screen is, 0..1: it goes black between the room and the corridor
+  #paint;                   // what a room is done up with: { wall, baize, wood: Node3D[], lamp, light, glow }
+  #extras = {};             // the parts only some machines wear, by name
   #stance = 'idle'; #at = { z: 0, lean: 0, y: 0 };
 
   /** @type {import('../game/Save.js').SaveData} */ #save;
@@ -191,8 +192,9 @@ export class RoomScene extends Scene {
   #duel;                    // { foe, foeHp, foeMax, hp, hpMax, discards, size, turn, draw: Card[], used: Card[], move: {card, node}[] }
   #hand = [];               // { card, slot, node, held, token } | null per slot; `held` is false while it waits in the stack
   #program = [];
-  #prize = [];              // the cards a beaten program has dropped on its tray, still face down: { card, node, i, of, lift }
-  #opened = null;           // the one you have turned over: it waits for you to take it or leave it
+  #prize = [];              // the cards a beaten program has dropped on its tray: { card, node, i, of, lift } — face down
+                            // while you choose, then the two you did not pick, face up
+  #opened = null;           // the one you picked: held up until you have read it
   #offers = [];             // what stands on the shelves behind the shutter, each with its cell and node
   #shelf = [];              // poses of the four cells
   #rerolls = 0;             // swaps of the goods bought in this visit
@@ -259,7 +261,7 @@ export class RoomScene extends Scene {
     // The whole box hangs on one node, so it can be moved and shaded as one thing.
     const machine = s3.node('machine');
     const within = n => { for (let p = n.parent; p; p = p.parent) if (p === machine) return true; return false; };
-    this.#machine = { node: machine, t0: [...machine.t] };
+    this.#machine = { node: machine, t0: [...machine.t], s0: [...machine.s] };
     this.#parts   = s3.nodesWith('').filter(within);
 
     // Six module slots; levers exist for the first two, the rest are copies standing on their own nuts.
@@ -284,6 +286,14 @@ export class RoomScene extends Scene {
     }));
     for (const [name, pad] of PROPS) s3.node(name).pickPad = pad;
     for (const n of this.#route) n.pickPad = 0.012;
+    // what tells one room from another: paint on the walls, cloth, wood, the lamp in the corner, the machine's own parts
+    const glow = s3.light('L_green');
+    this.#paint = {
+      wall: s3.nodesWith('wall_').filter(n => n.dyn), baize: [s3.node('desk_baize'), s3.node('foe_ledge_felt')],
+      wood: [s3.node('desk_top'), ...s3.nodesWith('desk_pedestal_')], lamp: s3.node('glamp_shade'), light: glow, glow: [...glow.color],
+    };
+    for (const key of ['visor', 'third', 'horns']) this.#extras[key] = s3.nodesWith('acc_' + key);
+    this.#hall = new Hall(this.#ctx.renderer, this.#ctx.assets.hall);
 
     this.#slats   = s3.nodesWith('hatch_slat_');
     this.#shelf   = [0, 1, 2, 3].map(k => s3.pose(`shelf_slot_${k}`));
@@ -299,7 +309,7 @@ export class RoomScene extends Scene {
     this.#ctx.pointer.consumeClick();
     this.#newRun();
     this.#startShift();
-    if (this.#ctx.debug.shop || this.#ctx.debug.prize) {   // test shortcuts: skip the duel, go straight to the hatch or to the prize
+    if (this.#ctx.debug.shop || this.#ctx.debug.prize || this.#ctx.debug.hall) {   // test shortcuts: skip the duel, go straight to the hatch, the prize or the corridor
       this.#tw.clear();
       for (const m of this.#duel.move) s3.remove(m.node);
       this.#duel.move = [];
@@ -308,6 +318,9 @@ export class RoomScene extends Scene {
       if (this.#ctx.debug.prize) {
         this.#face = this.#stance = 'dead';
         this.#dealPrize();
+      } else if (this.#ctx.debug.hall) {
+        this.#fade = 1;
+        this.#toHall();
       } else {
         this.#run.talons = Math.max(this.#run.talons, 12);
         this.#openShop();
@@ -348,7 +361,7 @@ export class RoomScene extends Scene {
     if (this.#hover) this.#hover.node.glow = [0, 0, 0];
     this.#hover  = this.#paper ? null : this.#pointed(ptr);
     this.#lifted = this.#hover?.held ?? null;
-    if (this.#hover?.act) this.#hover.node.glow = this.#phase === 'shop' ? [0.22, 0.17, 0.08] : [0.10, 0.075, 0.03];
+    if (this.#hover?.act) this.#hover.node.glow = this.#phase === 'shop' ? [0.22, 0.17, 0.08] : this.#inHall ? [0.16, 0.12, 0.06] : [0.10, 0.075, 0.03];
     // a tag slides out anew for every new thing
     const shown = this.#shown();
     if ((shown?.node ?? null) !== this.#tipNode) { this.#tipNode = shown?.node ?? null; this.#tipT = 0; }
@@ -364,27 +377,31 @@ export class RoomScene extends Scene {
     return this.#focus ? this.#targets().find(tg => tg.node === this.#focus) ?? null : null;
   }
 
-  /** The thing whose tag is out: what is pointed at — or, with the pointer on nothing, the card you have just won. */
+  /** The thing whose tag is out: what is pointed at. */
   #shown() {
-    if (this.#hover) return this.#hover;
-    const e = this.#phase === 'offer' ? this.#opened : null;
-    if (!e) return null;
-    const have = this.#run.deck.filter(c => c.t === e.card.t).length;
-    return { node: e.node, tip: cardTip(e.card, this.#s3.materials, have ? t('foot.have', have) : t('foot.new')) };
+    return this.#hover;
   }
 
   render(renderer) {
     renderer.begin3D(0, 0, 0);
-    this.#s3.draw(this.#cam);
+    if (this.#inHall) this.#hall.draw(); else this.#s3.draw(this.#cam);
     renderer.end3D();
 
     renderer.clear(0, 0, 0, 0);
+    if (this.#fade > 0) renderer.fillRect(0, 0, W, H, 0, 0, 0, Math.round(this.#fade * 255));
+    if (this.#inHall) {                    // over every open door, on its sign: the program that runs behind it
+      for (const d of this.#hall.doors) {
+        if (!d.choice || this.#fade > 0.6) continue;
+        const w = d.sign.world, [x, y] = this.#project([w[12], w[13], w[14]]), name = t('prog.' + d.choice.id);
+        FontRu.drawText(renderer, name, x - Math.round(FontRu.measure(name) / 2), y - 3, ...SIGN_INK);
+      }
+    }
     if (this.#flash > 0) renderer.fillRect(0, 0, W, H, 220, 30, 20, Math.round(this.#flash / 0.4 * 110));
 
     renderer.fillRect(0, 0, W, 11, 0, 0, 0, 150);
     FontRu.drawText(renderer, this.#status(), 3, 2, ...GREY);
 
-    if (this.#atConsole) {
+    if (this.#atConsole && !this.#inHall) {
       this.#drawAir(renderer);
       this.#drawBadges(renderer);
       // the turn being counted: on every card that has had its say, the number it added, in the colour of
@@ -415,14 +432,15 @@ export class RoomScene extends Scene {
       const counter = this.#s3.node('hatch_shelf').world, [cx, cy] = this.#project([counter[12], counter[13], counter[14]]);
       Tip.label(renderer, t('shop.purse', purse), cx, cy - 4, { color: COUPON });
     }
-    if (this.#atConsole || this.#phase === 'shop') {
+    if ((this.#atConsole || this.#phase === 'shop') && !this.#inHall) {
       for (const p of this.#pops) {
         const [x, y] = this.#project([p.p[0], p.p[1] + p.t * 0.07, p.p[2]]);
         FontRu.plate(renderer, p.text, x, y - 7, ...p.color, 2);
       }
     }
-    if (this.#phase === 'offer') {
-      const ptr = this.#ctx.pointer;
+    if (this.#phase === 'taken') {                // the card you picked: what it is on a slip beside it, and the stub that files it
+      const ptr = this.#ctx.pointer, e = this.#opened, have = this.#run.deck.filter(c => c.t === e.card.t).length;
+      Tip.slip(renderer, cardTip(e.card, this.#s3.materials, have ? t('foot.have', have) : t('foot.new')), PRIZE_SLIP);
       for (const b of this.#prizeButtons()) Tip.stub(renderer, b.text, b, { color: b.color, right: b.right, hot: ptr.inside && within(ptr, b) });
     }
     if (this.#phase === 'scrap') {
@@ -440,7 +458,7 @@ export class RoomScene extends Scene {
     const shown = this.#paper ? null : this.#shown();
     if (shown) {
       const press = shown.act && shown.verb ? t(this.#ctx.pointer.touch ? 'tip.tap' : 'tip.click', shown.verb) : undefined;
-      Tip.draw(renderer, { ...shown.tip, foot: shown.tip.foot ?? press }, this.#anchor(shown.node), this.#tipT);
+      Tip.draw(renderer, { ...shown.tip, foot: shown.tip.foot ?? press }, this.#anchor(shown.hang ?? shown.node), this.#tipT);
     }
     if (this.#paper) Tip.sheet(renderer, this.#orderSheet(), this.#paper.k);
   }
@@ -475,6 +493,7 @@ export class RoomScene extends Scene {
 
   #status() {
     const run = this.#run, d = this.#duel;
+    if (this.#inHall) return [t('status.quarter', run.quarter), t('status.shift', run.shift + 2, SHIFTS), t('status.hall'), t('status.talons', run.talons)].join('  ');
     const parts = [t('status.quarter', run.quarter), t('status.shift', run.shift + 1, SHIFTS), `«${t('prog.' + d.foe.id)}»`,
                    t('status.discards', d.discards), t('status.talons', run.talons)];
     const wide = parts.join('  ');
@@ -485,13 +504,18 @@ export class RoomScene extends Scene {
 
   /** A fresh quarter: what you carry in comes from the personnel office, everything else starts over. */
   #newRun() {
-    const s = this.#save, dbg = this.#ctx.debug;
+    const s = this.#save, dbg = this.#ctx.debug, first = Math.min(SHIFTS, dbg.shift || 1) - 1;
+    // the programs of the quarter, shift by shift: the one you start with, the commission at the end, and
+    // in between whatever is behind the doors you pick (null until you have)
+    const enemies = Array(SHIFTS).fill(null), doors = doorChoices(first, [], s.quarter);
+    enemies[SHIFTS - 1] = doorChoices(SHIFTS - 1, [], s.quarter)[0];
+    enemies[first] = (dbg.prog && programOf(dbg.prog, first, s.quarter)) || doors[Math.floor(Math.random() * doors.length)];
     this.#run = {
-      quarter: s.quarter, enemies: makeEnemies(s.quarter), shift: Math.min(SHIFTS, dbg.shift || 1) - 1,
+      quarter: s.quarter, enemies, shift: first,
       reprimands: 0, wins: 0, talons: startTalons(s.perks), mods: startMods(s.perks), deck: starterDeck(s.perks),
       results: [],
     };
-    if (dbg.trait) for (const e of this.#run.enemies) e.trait = dbg.trait;
+    if (dbg.trait) for (const e of enemies) if (e) e.trait = dbg.trait;
     const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES)
       .map(m => ({ t: m[1], v: TYPES[m[1]].blank ? 0 : Number(m[2]) }));
     if (forced.length) this.#run.deck = [...forced, ...forced.map(c => ({ ...c }))];     // twice over, so the pile does not run dry
@@ -553,9 +577,25 @@ export class RoomScene extends Scene {
     return [w[12], w[13], w[14] + 0.03];
   }
 
-  /** A new program is a new machine: the old box is gone in the dark, this one rolls out in its own colours. */
+  /**
+   * A new program is a new room and a new machine: the paint, the cloth and the wood are its own, the lamp
+   * in the corner has its colour, and the box that rolls out of the dark is built its way — broader or
+   * narrower, with a mouth of its own width and the parts only it wears.
+   */
   #wheelIn(id) {
-    const p = this.#persona = PERSONAS[id] ?? PERSONAS.ledger;
+    const p = this.#persona = lookOf(id), paint = this.#paint, plain = p === LOOKS.ledger;
+    const flat = c => (plain ? null : { color: c, emit: [0, 0, 0] });          // the plain room is the one the scene was built as
+    for (const n of paint.wall)  n.override = flat(p.wall);
+    for (const n of paint.baize) n.override = flat(p.baize);
+    for (const n of paint.wood)  n.override = flat(p.wood);
+    paint.lamp.override = plain ? null : { color: p.lamp, emit: p.lamp.map(v => v * 1.1) };
+    const top = Math.max(...p.lamp);
+    paint.light.color = plain ? paint.glow : p.lamp.map(v => 0.4 + 0.6 * v / top);
+    for (const [key, nodes] of Object.entries(this.#extras)) for (const n of nodes) n.visible = p.extra.includes(key);
+    const box = this.#machine;
+    box.node.s = [box.s0[0] * p.wide, box.s0[1], box.s0[2]];
+    const mid = (this.#mouth.length - 1) / 2;
+    this.#mouth.forEach((n, i) => { n.visible = Math.abs(i - mid) <= (p.mouth - 1) / 2; });
     this.#eyes.forEach((e, i) => { e.node.s = e.s0.map(v => v * p.eyes[i]); });
     this.#wells.forEach((w, i) => { w.node.s = [w.s0[0] * p.eyes[i], w.s0[1] * p.eyes[i], w.s0[2]]; });
     this.#pupils.forEach((q, i) => { q.node.s = [q.s0[0] * p.eyes[i], q.s0[1] * p.eyes[i], q.s0[2]]; });
@@ -843,7 +883,48 @@ export class RoomScene extends Scene {
     if (run.reprimands >= limit)  return this.#endRun('fired');
     if (run.shift + 1 >= SHIFTS)  return this.#endRun('failed');
     this.#say(t('say.lost', run.reprimands, limit), 3.5, 'evm');
-    this.#tw.after(2.6, () => { run.shift++; this.#startShift(); });
+    this.#tw.after(2.6, () => this.#toHall());
+  }
+
+  // ── The corridor: three doors, a program of its own behind each ──
+
+  /**
+   * Out of the room into the corridor, won or lost. The doors there are the programs you may walk in on
+   * next (see `doorChoices`): none you have met this quarter, none before its time; before the last shift
+   * only one door is open, and the commission is behind it.
+   */
+  #toHall() {
+    const run = this.#run, hall = this.#hall;
+    this.#phase = 'busy';
+    this.#tw.add(0.4, k => { this.#fade = Math.max(this.#fade, k); }, { done: () => {
+      const doors = doorChoices(run.shift + 1, run.enemies.slice(0, run.shift + 1).filter(Boolean).map(e => e.id), run.quarter);
+      if (this.#ctx.debug.trait) for (const e of doors) e.trait = this.#ctx.debug.trait;
+      hall.set(doors);
+      this.#inHall = true;
+      this.#focus  = null;
+      this.#say(t(doors.length > 1 ? 'say.hall' : 'say.hallLast'), 1e9);
+      this.#tw.add(0.5, k => { this.#fade = 1 - k; }, { done: () => { this.#phase = 'hall'; } });
+    } });
+  }
+
+  /** The door is pushed: it swings in, light falls out of the room, you walk into it — and the next shift begins there. */
+  #enterDoor(door) {
+    const run = this.#run, hall = this.#hall;
+    this.#phase = 'busy';
+    this.#say('', 0);
+    this.#fx('door');
+    this.#tw.add(0.6, k => hall.swing(door.k, k), { ease: easeOut });
+    this.#tw.add(0.9, k => hall.walk(door.k, k * k), { delay: 0.35 });
+    this.#tw.add(0.4, k => { this.#fade = k; }, { delay: 0.85, done: () => {
+      run.shift++;
+      run.enemies[run.shift] = door.choice;
+      this.#inHall    = false;
+      this.#focus     = null;
+      this.#cam       = { ...this.#camConsole };
+      this.#atConsole = true;
+      this.#startShift();
+      this.#tw.add(0.5, k => { this.#fade = 1 - k; });
+    } });
   }
 
   /** The quarter is over: bank the seniority, move on to a harder quarter if the commission was passed. */
@@ -859,12 +940,12 @@ export class RoomScene extends Scene {
     this.#last = t('end.gain', gained);
   }
 
-  // ── The prize: three cards face down, each of them yours to take or to leave ──
+  // ── The prize: three cards face down, and one of them is yours ──
 
   /**
-   * A beaten program drops three cards out of its memory onto the tray, face down. All three are yours:
-   * you turn them over one at a time, in whatever order, and each either goes into your deck or back into
-   * the slot it fell out of. With none left face down the night goes on.
+   * A beaten program drops three cards out of its memory onto the tray, face down. You pick one, blind: it
+   * goes into your deck whatever it turns out to be. The other two are turned over too, so that you see
+   * what you did not get, and go back into the slot they fell out of.
    */
   #dealPrize() {
     const s3 = this.#s3, run = this.#run, S = [FOE_SCALE, FOE_SCALE, FOE_SCALE];
@@ -884,10 +965,10 @@ export class RoomScene extends Scene {
 
   /** The face-down card under the pointer comes up off the tray; the others lie where they fell. */
   #holdPrize(dt) {
-    if (this.#phase !== 'prize' && this.#phase !== 'offer') return;
+    if (this.#phase !== 'prize') return;
     const k = 1 - Math.exp(-dt * 14);
     for (const e of this.#prize) {
-      e.lift = lerp(e.lift, this.#phase === 'prize' && this.#hover?.prize === e ? PRIZE_LIFT : 0, k);
+      e.lift = lerp(e.lift, this.#hover?.prize === e ? PRIZE_LIFT : 0, k);
       e.node.t = this.#foeAt(e.i, e.of, 0, e.lift);
     }
   }
@@ -913,11 +994,15 @@ export class RoomScene extends Scene {
     } });
   }
 
-  /** Turn one over: it comes up to your eyes with its tag out and waits for you to take it or leave it. */
+  /**
+   * Pick one: it turns over and comes up to your eyes, and a slip beside it says what it is. It is yours —
+   * there is nothing to decide, only to read. The other two turn over where they lie, darker: those stay
+   * with the machine.
+   */
   #openPrize(e) {
-    const rare = isRare(e.card);
+    const rare = isRare(e.card), rest = this.#prize.filter(o => o !== e);
     this.#phase  = 'busy';
-    this.#prize  = this.#prize.filter(o => o !== e);
+    this.#prize  = rest;
     this.#opened = e;
     this.#say('', 0);
     this.#turnOver(e, 0, HAND_GLOW, 1, () => {
@@ -929,46 +1014,39 @@ export class RoomScene extends Scene {
         n.r = quat.slerp(from.r, to.r, k);
         n.s = [s, s, s];
         n.tint = [1, 1, 1, k];
-      }, { ease: easeOut, done: () => {
-        this.#phase = 'offer';
-        this.#say(t(rare ? 'say.prizeRare' : 'say.prizeOpen', cardName(e.card)), 1e9);
-      } });
+      }, { ease: easeOut });
+    });
+    rest.forEach((o, i) => this.#turnOver(o, 0.4 + i * 0.2, 0, MISSED_SHADE));
+    this.#tw.after(0.4 + rest.length * 0.2 + 0.35, () => {
+      this.#phase = 'taken';
+      this.#say(t(rare ? 'say.prizeRare' : 'say.prizeOpen', cardName(e.card)), 1e9);
     });
   }
 
-  /** The two stubs beside a card that is held up: leave it on the left, take it on the right. Big enough for a thumb. */
+  /** The stub beside the card that is held up, on the side of your stack: read the card, then file it. Big enough for a thumb. */
   #prizeButtons() {
-    const y = H - 70, w = 96, h = 30, gap = 32;
-    return [
-      { x: W / 2 - gap - w, y, w, h, text: t('prize.refuse'), color: STUB_NO, act: () => this.#settlePrize(false) },
-      { x: W / 2 + gap, y, w, h, text: t('prize.take'), color: STUB_YES, right: true, act: () => this.#settlePrize(true) },
-    ];
+    return [{ x: W / 2 - 32 - 96, y: H - 70, w: 96, h: 30, text: t('prize.take'), color: STUB_YES, act: () => this.#keepPrize() }];
   }
 
-  /**
-   * The card that is held up goes into your stack (`take`) or back into the slot it fell out of. Then it is
-   * the turn of whatever still lies face down — and with nothing left, the hatch opens.
-   */
-  #settlePrize(take) {
+  /** Yours goes into your stack, the two you did not pick go back into the slot they fell out of. Then the hatch opens. */
+  #keepPrize() {
     const s3 = this.#s3, e = this.#opened, n = e.node, from = { t: [...n.t], r: [...n.r], s: n.s[0] };
-    const to = take ? { ...this.#deckPose, s: DECK_SCALE } : { t: this.#mouthPos(), r: this.#foePose.r, s: FOE_SCALE };
-    const said = t(take ? 'say.prizeTaken' : 'say.prizeRefused', cardName(e.card)), left = this.#prize.length;
+    const to = { ...this.#deckPose, s: DECK_SCALE };
     this.#phase  = 'busy';
     this.#opened = null;
-    if (take) this.#run.deck.push(e.card);
-    this.#fx(take ? 'buy' : 'card');
-    this.#say(left ? `${said} ${t('say.prizeLeft', left)}` : said, left ? 1e9 : 2);
+    this.#run.deck.push(e.card);
+    this.#fx('buy');
+    this.#say(t('say.prizeTaken', cardName(e.card)), 2);
     this.#tw.add(0.3, k => {
       const s = lerp(from.s, to.s, k);
       n.t = lerp3(from.t, to.t, k);
       n.r = quat.slerp(from.r, to.r, k);
       n.s = [s, s, s];
       n.tint = [1, 1, 1, 1 - k];
-    }, { done: () => {
-      s3.remove(n);
-      if (left) this.#phase = 'prize';
-      else this.#tw.after(0.3, () => this.#openShop());
-    } });
+    }, { done: () => s3.remove(n) });
+    this.#prize.splice(0).forEach((o, i) => this.#tw.move(o.node, this.#mouthPos(), this.#foePose.r, 0.25,
+                                                           { delay: 0.1 + i * 0.1, done: () => s3.remove(o.node) }));
+    this.#tw.after(0.75, () => this.#openShop());
   }
 
   // ── The supply manager's hatch ───────────────────────────────────────────
@@ -1025,7 +1103,7 @@ export class RoomScene extends Scene {
     this.#slats.forEach(n => { n.visible = true; });
     this.#tw.add(0.4, k => this.#shopLight(1 - k));
     this.#moveCam(this.#camConsole, 0.9);
-    this.#tw.after(1.0, () => { this.#run.shift++; this.#startShift(); });
+    this.#tw.after(1.0, () => this.#toHall());
   }
 
   #buy(offer) {
@@ -1186,6 +1264,16 @@ export class RoomScene extends Scene {
     };
     const modTip = mod => ({ title: t('mod.' + mod.id), color: printColor(mod.color), text: t(`mod.${mod.id}.desc`) });
 
+    if (this.#phase === 'hall') {
+      // a door says what runs behind it, what that does to a duel and how strong it is tonight; the tag hangs on the sign
+      for (const d of this.#hall.doors) {
+        const c = d.choice, tip = !c ? tipOf(t('hint.doorShut'))
+          : { title: `«${t('prog.' + c.id)}»`, text: t('trait.' + (c.trait ?? 'plain')) + '\n' + t('door.stats', c.hp, c.lo, c.hi) };
+        for (const node of [d.leaf, d.sign]) add(node, tip, c ? () => this.#enterDoor(d) : null, t('do.enter')).hang = d.sign;
+      }
+      return out;
+    }
+
     if (this.#phase === 'shop') {
       // a thing you cannot pay for says so at the bottom of its tag, where the price of a press would be
       const short = (tg, price) => { if (run.talons < price) tg.tip.foot = t('shop.poor', price, run.talons); };
@@ -1207,10 +1295,13 @@ export class RoomScene extends Scene {
       return out;
     }
     if (this.#phase === 'prize') {
-      for (const e of this.#prize) add(e.node, t('hint.prize'), () => this.#openPrize(e), t('do.open')).prize = e;
+      for (const e of this.#prize) add(e.node, t('hint.prize'), () => this.#openPrize(e), t('do.pick')).prize = e;
       return out;
     }
-    if (this.#phase === 'offer') return out;       // the card held up shows its tag by itself (see #shown)
+    if (this.#phase === 'taken') {                 // the card held up has a slip of its own (see render); the other two have tags
+      for (const o of this.#prize) add(o.node, cardTip(o.card, m, t('foot.missed')));
+      return out;
+    }
     if (this.#phase !== 'play') return out;
 
     const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power);
@@ -1229,7 +1320,8 @@ export class RoomScene extends Scene {
     const plays = playsPerTurn(run.mods);
     this.#marks.forEach((n, k) => add(n, k < plays ? t('hint.slot', k + 1) : t('hint.slotLocked')));
     const program = e => ({ title: `«${t('prog.' + e.id)}»`, text: t('trait.' + (e.trait ?? 'plain')) });
-    this.#route.forEach((n, k) => add(n, { ...program(run.enemies[k]), num: `${k + 1}/${SHIFTS}` }));
+    const unknown = { title: t('route.unknown'), text: t('route.unknownText') };       // a shift whose door you have not picked yet
+    this.#route.forEach((n, k) => add(n, { ...(run.enemies[k] ? program(run.enemies[k]) : unknown), num: `${k + 1}/${SHIFTS}` }));
     for (const [name, , key] of PROPS) add(s3.node(name), t(key));
     for (const mv of d.move) {
       add(mv.node, mv.card.hidden ? { ...tipOf(t('hint.foeHidden')), foot: t('foot.foe') } : cardTip(mv.card, m, t('foot.foe')));
@@ -1270,7 +1362,7 @@ export class RoomScene extends Scene {
       if (you.atk) parts.push(you.breach ? t('calc.breach', you.atk) : t('calc.hit', you.atk, foe.def, Math.max(0, you.atk - foe.def)));
       if (you.pierce) parts.push(t('calc.pierce', you.pierce));
       if (you.counter && foe.atk + foe.pierce > 0) parts.push(t('calc.counter', you.counter));
-      if (you.mirror && Math.min(you.def, foe.atk)) parts.push(t('calc.mirror', Math.min(you.def, foe.atk)));
+      if (mirrored(you, foe)) parts.push(t('calc.mirror', mirrored(you, foe)));
       if (you.extra) parts.push(t('calc.combo', you.extra));
       if (ex.healFoe) parts.push(t('calc.heal', ex.healFoe));
       over = b.foe0 + ex.healFoe - ex.dmgFoe > d.foeMax;
@@ -1299,6 +1391,10 @@ export class RoomScene extends Scene {
   #hit(x, y) {
     const targets = this.#targets();
     if (!targets.length) return null;
+    if (this.#inHall) {
+      const node = this.#hall.s3.pick(x, y, this.#hall.cam, targets.map(tg => tg.node));
+      return targets.find(tg => tg.node === node) ?? null;
+    }
     const s3 = this.#s3, cards = this.#inHand(), moved = [];
     cards.forEach((c, i) => {
       if (!c.held) return;
@@ -1331,7 +1427,10 @@ export class RoomScene extends Scene {
       const b = this.#scrapButtons().find(k => within({ x, y }, k));
       if (b) return b.act?.();
     }
-    if (this.#phase === 'offer') return this.#prizeButtons().find(k => within({ x, y }, k))?.act();
+    if (this.#phase === 'taken') {
+      const b = this.#prizeButtons().find(k => within({ x, y }, k));
+      if (b) return b.act();
+    }
     const hit = this.#hit(x, y);
     if (touch) {
       const first = hit && hit.node !== this.#focus;
@@ -1400,8 +1499,9 @@ export class RoomScene extends Scene {
       if (talking) {
         const h = Math.sin(i * 12.9898 + tick * 37.719) * 43758.5453;
         on = h - Math.floor(h) > 0.45;
-      } else if (name === 'glad') {
-        on = i === 0 || i === this.#mouth.length - 1;
+      } else if (name === 'glad') {            // a grin: the two lamps at the corners of its mouth, however wide that is
+        const half = (who.mouth - 1) / 2, mid = (this.#mouth.length - 1) / 2;
+        on = Math.abs(i - mid) === half;
       }
       lamp.override = on ? (name === 'glad' ? m.lamp_green : m.lamp_amber) : m.lamp_off;
     });
@@ -1559,10 +1659,10 @@ export class RoomScene extends Scene {
       const plus = effective([c.card], always, d.power)[0] - c.card.v;
       if (plus) badge(c.node, signed(plus));
     }
-    const back = Math.min(b.you.def, b.foe.atk);
+    const back = mirrored(b.you, b.foe);
     const extras = [
       mods.includes('ground') && t('note.shield', 1), mods.includes('kettle') && t('note.heal', 1),
-      b.you.extra && t('note.combo', b.you.extra), b.you.mirror && back && t('note.mirror', back),
+      b.you.extra && t('note.combo', b.you.extra), back && t('note.mirror', back),
       b.you.power && t('note.amp', b.you.power), b.you.breach && t('note.breach'), b.you.dodge && t('note.dodge'),
       b.you.self && t('note.self', b.you.self), b.you.talons && t('note.talons', b.you.talons),
       b.ex.healYou > 0 && b.hp0 + b.ex.healYou - b.ex.dmgYou > d.hpMax && t('note.full'),   // a rest above the brim is a rest wasted
@@ -1572,7 +1672,7 @@ export class RoomScene extends Scene {
 
   /** World point → backbuffer pixel, through the camera of the last draw. */
   #project(p) {
-    const m = this.#s3.viewProj;
+    const m = (this.#inHall ? this.#hall.s3 : this.#s3).viewProj;
     const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
     const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
     const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];

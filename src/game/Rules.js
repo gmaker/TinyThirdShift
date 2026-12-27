@@ -73,7 +73,8 @@ export const MOD_SLOTS       = 6;
 export const SHIFTS          = 8;
 export const MIN_DECK        = 8;
 export const SCRAP_PRICE     = 2;
-export const PRIZES          = 3;       // face-down cards a beaten program drops; each is yours to take or to leave
+export const PRIZES          = 3;       // face-down cards a beaten program drops; you pick one of them, blind
+export const DOORS           = 3;       // doors in the corridor between two shifts: behind each a program of its own
 export const RARE_LIMIT      = 2;       // rare cards a deck may hold
 export const OVERLOAD_BACKFIRE = 3;     // what an overload costs you
 
@@ -105,37 +106,63 @@ const PROGRAMS = [
 ];
 
 /**
- * Reserve and card values by shift, for the first quarter. The first four shifts are there to be won: short
- * duels against small numbers, while the deck is still the one you were handed. From the fifth on the
- * reserves and the cards step up, and the deck you have put together by then has to carry it.
+ * Reserve and card values by shift, for the first quarter. Only the first shift is there to be won. From
+ * the second on the machine hits half as hard again — a careless player loses it now and then, a careful
+ * one leaves it with under half the reserve — and every shift after that asks a little more. The climb is
+ * in what the machine's cards are worth, not in its reserve: a duel should get sharper, not longer
+ * (4 to 8 turns, the commission about 10). Tuned on a model of two players (a first-night one and one who
+ * tries every play): they win the shifts of a quarter in about 100/95/87/82/65/53/47/29 % and
+ * 100/100/99/97/89/80/72/50 % of the tries, and which doors they open moves that by a couple of points
+ * at most. The commission has less reserve than the two shifts before it:
+ * it plays three cards a turn, and since the mirror module sends back only half it has to be worn down by hand.
  */
 const TIERS = [
-  { hp: 12, lo: 2, hi: 4 }, { hp: 15, lo: 2, hi: 4 }, { hp: 18, lo: 2, hi: 5 }, { hp: 24, lo: 3, hi: 5 },
-  { hp: 32, lo: 3, hi: 7 }, { hp: 37, lo: 3, hi: 7 }, { hp: 42, lo: 4, hi: 7 }, { hp: 48, lo: 5, hi: 8 },
+  { hp: 12, lo: 2, hi: 4 }, { hp: 14, lo: 3, hi: 6 }, { hp: 17, lo: 3, hi: 6 }, { hp: 22, lo: 3, hi: 6 },
+  { hp: 27, lo: 3, hi: 7 }, { hp: 31, lo: 3, hi: 8 }, { hp: 35, lo: 4, hi: 8 }, { hp: 28, lo: 5, hi: 9 },
 ];
 
-/** Six of the eight special programs for shifts 2 to 7: at random, but none before its own shift. */
-function lineup(rnd) {
-  const left = [...PROGRAMS], out = [];
-  for (let shift = 2; shift < SHIFTS; shift++) {
-    const fit = left.filter(p => p.since <= shift);
-    out.push(...left.splice(left.indexOf(fit[Math.floor(rnd() * fit.length)]), 1));
-  }
-  return out;
+/**
+ * A program as it stands on shift `shift` (from 0) of a quarter: the shift sets its reserve and what its
+ * cards are worth, so the same program is a harder one the later you walk in on it. Each next quarter
+ * gives a fifth more reserve and stronger cards (the top value first, then the bottom one).
+ */
+function programAt(p, shift, quarter) {
+  const q = Math.max(0, quarter - 1), tier = TIERS[shift];
+  return {
+    id: p.id, trait: p.trait, w: p.w,
+    hp: Math.round(tier.hp * (p.hs ?? 1) * (1 + 0.2 * q)),
+    lo: Math.max(1, tier.lo + (p.dv ?? 0) + Math.floor(q / 2)), hi: Math.max(2, tier.hi + (p.dv ?? 0) + Math.ceil(q / 2)),
+  };
 }
 
 /**
- * The eight programs of one run: the tutorial one, six of the eight specials (see `lineup`), the boss.
- * Each next quarter gives them a fifth more reserve and stronger cards (the top value first, then the bottom one).
+ * The doors of the corridor before shift `shift` (from 0): the programs you may walk in on. The first
+ * shift and the last have one door each — the plain program and the commission. Between them there are
+ * DOORS of them: programs not yet met this quarter, none before its own shift (see `since`), at random.
+ * Two of the eight are never met; the ones you pass by may be behind a door again later, and stronger.
+ * @param {string[]} met  ids of the programs already played this quarter
  */
+export function doorChoices(shift, met = [], quarter = 1, rnd = Math.random) {
+  if (shift <= 0)          return [programAt(FIRST, 0, quarter)];
+  if (shift >= SHIFTS - 1) return [programAt(BOSS, SHIFTS - 1, quarter)];
+  const fit = shuffle(PROGRAMS.filter(p => p.since <= shift + 1 && !met.includes(p.id)), rnd);
+  return fit.slice(0, DOORS).map(p => programAt(p, shift, quarter));
+}
+
+/** The program `id` as it stands on shift `shift` (from 0); null if there is none by that name. */
+export function programOf(id, shift, quarter = 1) {
+  const p = [FIRST, BOSS, ...PROGRAMS].find(x => x.id === id);
+  return p ? programAt(p, Math.max(0, Math.min(SHIFTS - 1, shift)), quarter) : null;
+}
+
+/** The eight programs of a quarter as someone who opens a door without looking meets them. */
 export function makeEnemies(quarter = 1, rnd = Math.random) {
-  const q = Math.max(0, quarter - 1);
-  const picks = [FIRST, ...lineup(rnd), BOSS];
-  return picks.map((p, i) => ({
-    id: p.id, trait: p.trait, w: p.w,
-    hp: Math.round(TIERS[i].hp * (p.hs ?? 1) * (1 + 0.2 * q)),
-    lo: Math.max(1, TIERS[i].lo + (p.dv ?? 0) + Math.floor(q / 2)), hi: Math.max(2, TIERS[i].hi + (p.dv ?? 0) + Math.ceil(q / 2)),
-  }));
+  const out = [];
+  for (let shift = 0; shift < SHIFTS; shift++) {
+    const doors = doorChoices(shift, out.map(e => e.id), quarter, rnd);
+    out.push(doors[Math.floor(rnd() * doors.length)]);
+  }
+  return out;
 }
 
 const randInt = (lo, hi, rnd) => lo + Math.floor(rnd() * (hi - lo + 1));
@@ -203,7 +230,8 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * the overclock has got by the end.
  *
  * Carbon paper takes the kind of the card before it and that card's printed number;
- * played first it copies nothing and is worth nothing. An overclock card is never boosted — it raises
+ * played first it copies nothing and is worth nothing. Sheets laid one after another add up, as boosts do:
+ * the second sheet repeats the card and the copy before it — twice the number — the third four times. An overclock card is never boosted — it raises
  * `power` by exactly its number, and strikes after it (this turn and every later one, echoes included) get that much.
  * A ram adds the whole turn's shield, wherever the shields stand in the order.
  * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
@@ -220,7 +248,7 @@ export function reading(cards, mods = [], power = 0) {
     if (c.t !== 'copy') { kinds.push(c.t); base.push(c.v); return; }
     const k = i ? kinds[i - 1] : null;
     kinds.push(k);
-    base.push(k ? base[i - 1] : 0);
+    base.push(k ? base[i - 1] * (cards[i - 1].t === 'copy' ? 2 : 1) : 0);
   });
   let bonus = 0, waiting = [];
   const idle = kinds.map(k => !k);
@@ -310,13 +338,21 @@ export function foeTally(cards, enemy, jam = 0) {
 }
 
 /**
+ * What the mirror module sends back: half of the strike your shield stopped, rounded down. All of it made
+ * a shield the best strike in the game — one could sit behind it for a whole quarter.
+ */
+export function mirrored(you, foe) {
+  return you.mirror ? Math.floor(Math.min(you.def, foe.atk) / 2) : 0;
+}
+
+/**
  * One simultaneous exchange.
  * @returns {{ dmgFoe: number, dmgYou: number, healFoe: number, healYou: number }}
  */
 export function resolve(you, foe) {
   const through = Math.max(0, you.atk - (you.breach ? 0 : foe.def)), foeHits = foe.atk + foe.pierce > 0;
   return {
-    dmgFoe: through + you.pierce + (foeHits ? you.counter : 0) + (you.mirror ? Math.min(you.def, foe.atk) : 0) + you.extra,
+    dmgFoe: through + you.pierce + (foeHits ? you.counter : 0) + mirrored(you, foe) + you.extra,
     dmgYou: (you.dodge ? 0 : Math.max(0, foe.atk - you.def) + foe.pierce) + you.self,
     healFoe: foe.heal,
     healYou: you.heal + Math.min(you.drain, through),
@@ -408,7 +444,7 @@ const RARE_ODDS = [0, 0, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75];
 const RARE_SHOP_FROM = 3, RARE_SHOP_ODDS = 0.3, RARE_PRICE = 6;
 
 /**
- * The cards a beaten program drops, face down: you turn them over one by one and take the ones you want. Three different kinds;
+ * The cards a beaten program drops, face down: you pick one, blind, and it is yours. Three different kinds;
  * the ones that have only just come in are the likeliest, the plain ones the least. Now and then, while the
  * deck has room for it, one of the three is rare — one the deck does not hold yet, if there is such a kind.
  * @param {number} stage  the number of the shift just won

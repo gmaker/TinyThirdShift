@@ -20,6 +20,8 @@ export class Sfx {
   deal()    { this.#play(Sfx.deal); }
   /** The big button goes down and comes back up. */
   button()  { this.#play(Sfx.button); }
+  /** A door in the corridor: the latch, then the hinges. */
+  door()    { this.#play(Sfx.door); }
   /** The reader swallows a card. */
   feed()    { this.#play(Sfx.feed); }
   /** You take damage. */
@@ -62,6 +64,13 @@ export class Sfx {
     hiss(ctx, dest, t, 0.018, 0.45 * vol, 'highpass', 2800, 2800, 0.7);
     tone(ctx, dest, t + 0.14, 0.035, 0.20 * vol, 'sine', 230, 150);    // and back up
     hiss(ctx, dest, t + 0.14, 0.012, 0.28 * vol, 'highpass', 3500, 3500, 0.7);
+  }
+
+  static door(ctx, dest, t, vol) {
+    hiss(ctx, dest, t, 0.02, 0.42 * vol, 'highpass', 2600, 2600, 0.7);        // the latch
+    tone(ctx, dest, t, 0.05, 0.30 * vol, 'sine', 140, 70);
+    tone(ctx, dest, t + 0.07, 0.45, 0.07 * vol, 'sawtooth', 180, 300);        // the hinges
+    hiss(ctx, dest, t + 0.07, 0.42, 0.14 * vol, 'bandpass', 700, 1500, 3);
   }
 
   static feed(ctx, dest, t, vol) {

@@ -3,6 +3,8 @@
 Запуск:  blender --background --python build_room.py
 Создаёт рядом: room.blend, room.glb, preview_room_320.png / _x3.png,
                preview_room_shop_320.png / _x3.png
+С переменной окружения LOOK=<программа> ничего не сохраняет и не экспортирует, а только рендерит зал в облике
+этой программы (src/game/Looks.js: краска, сукно, стол, лампа в углу, машина) — в папку LOOK_OUT или рядом.
 
 Игрок нависает над игорным столом, напротив в темноте — ЭВМ. Единицы — метры, Z вверх, игрок смотрит по +Y.
 Весь интерфейс — предметы на столе:
@@ -15,6 +17,8 @@
   пульт слева   маршрут квартала route_lamp_N и тумблеры модулей toggle_N
   выговоры      reprimand_N на планшете
   завхоз        окошко hatch_* на правой стене (камера Cam_shop)
+  облик         у каждой программы свой кабинет: игра перекрашивает wall_*_lo, desk_baize, foe_ledge_felt, desk_top,
+                desk_pedestal_*, glamp_shade и надевает на машину acc_visor / acc_third / acc_horns (здесь они есть все)
 Рука игрока в сцене не лежит: игра держит её перед камерой (src/game/CardMesh.js, handPose).
 Лица карт игра рисует сама; для превью этот скрипт читает те же рисунки из src/game/CardArt.js.
 """
@@ -487,6 +491,17 @@ for side in (-1, 1):
 mbox('machine_plate', (0.26, 0.006, 0.04), (0, -0.009, MB1 - 0.045), 'chrome')            # шильдик
 mbox('machine_plate_ink', (0.18, 0.004, 0.014), (0, -0.013, MB1 - 0.045), 'ink')
 mbox('machine_beacon', (0.05, 0.012, 0.03), (0.34, -0.012, MB1 - 0.045), 'lamp_red')      # дежурная лампа: мигает и когда ящик ушёл в темноту
+# то, что носят не все машины: игра показывает эти части только у тех программ, которым они положены (Looks.js)
+mbox('acc_visor', (0.90, 0.17, 0.03), (0, -0.085, EZ + ER + 0.105), 'console_dk', rot=(0.32, 0, 0))     # козырёк над глазами
+mbox('acc_visor_edge', (0.90, 0.014, 0.036), (0, -0.166, EZ + ER + 0.078), 'chrome', rot=(0.32, 0, 0))
+mbox('acc_third', (0.115, 0.012, 0.115), (0, -0.010, EZ), 'glass_dark')                                  # третий глаз между двумя
+mbox('acc_third_rim', (0.135, 0.008, 0.135), (0, -0.006, EZ), 'chrome')
+mbox('acc_third_lamp', (0.046, 0.014, 0.046), (0, -0.020, EZ), 'lamp_red')
+for side, nm in ((-1, 'L'), (1, 'R')):                                                                  # рупоры по бокам
+    hx = side * (MWID / 2 + 0.105)
+    cyl(f'acc_horns_{nm}', 0.03, 0.17, (hx, -0.03, 1.19), 'brass', rot=AX_Y, verts=8, r_top=0.10, parent=machine)
+    cyl(f'acc_horns_{nm}_dark', 0.02, 0.012, (hx, -0.118, 1.19), 'glass_dark', rot=AX_Y, verts=8, r_top=0.085, parent=machine)
+    mbox(f'acc_horns_{nm}_arm', (0.09, 0.03, 0.03), (side * (MWID / 2 + 0.035), 0.03, 1.19), 'metal')
 
 # ── темнота вокруг машины ───────────────────────────────────────────────────
 # шкафы накопителей по бокам: бобины вращаются, лампы мигают — всё, что от них видно
@@ -832,7 +847,39 @@ for k, slot in enumerate(SLOTS):
         put(o, PREVIEW)
     SHOP_SAMPLES.append(o)
 
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'room.blend'))
+# ── облик кабинета под программу: в игре его надевает RoomScene (#wheelIn), здесь — только для превью ──
+LOOKS = json.loads(re.search(r'/\*json\*/(.*)/\*json\*/', open(os.path.join(OUT, '..', 'src', 'game', 'Looks.js'), encoding='utf-8').read(), re.S).group(1))
+LOOK = os.environ.get('LOOK', '')
+look = LOOKS[LOOK or 'ledger']
+ACC = [o for o in STATIC.objects if o.name.startswith('acc_')]
+for o in ACC:
+    o.hide_render = o.name.split('_')[1] not in look['extra']
+if LOOK:
+    def paint(key, col, glow=False):
+        b = M[key].node_tree.nodes['Principled BSDF']
+        b.inputs['Base Color'].default_value = (*col, 1)
+        if glow:
+            b.inputs['Emission Color'].default_value = (*col, 1)
+    paint('wall_green', look['wall']); paint('baize', look['baize']); paint('desk_wood', look['wood']); paint('lamp_shade', look['lamp'], True)
+    bpy.data.lights['L_green'].color = [0.4 + 0.6 * v / max(look['lamp']) for v in look['lamp']]
+    machine.scale = (look['wide'], 1, 1)
+    for k in range(7):
+        bpy.data.objects[f'mouth_lamp_{k}'].hide_render = abs(k - 3) > (look['mouth'] - 1) / 2
+    for i, nm in enumerate('LR'):
+        for name in (f'eye_{nm}', f'eye_{nm}_well', f'pupil_{nm}'):
+            o = bpy.data.objects[name]
+            o.scale = tuple(v * look['eyes'][i] for v in o.scale)
+    tinted = {}
+    for o in STATIC.objects:                         # кожух: игра красит все узлы machine_* в цвет программы
+        if o.name.startswith('machine_') and o.type == 'MESH':
+            for i, m in enumerate(o.data.materials):
+                if m.name not in tinted:
+                    c, col = m.copy(), m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value
+                    c.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*[col[a] * look['body'][a] for a in range(3)], 1)
+                    tinted[m.name] = c
+                o.data.materials[i] = tinted[m.name]
+else:
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'room.blend'))
 
 shop_light, shelf_light, hand_light = bpy.data.objects['L_shop'], bpy.data.objects['L_shelf'], bpy.data.objects['L_hand']
 hand_light.hide_render = True
@@ -850,14 +897,16 @@ for cam, stem, shop_on in ((cam_main, 'preview_room', False), (cam_shop, 'previe
         o.hide_render = not shop_on
     for o in HAND_SAMPLES + TABLE_SAMPLES:
         o.hide_render = shop_on
-    scene.render.filepath = os.path.join(OUT, stem + '_320.png')
+    scene.render.filepath = os.path.join(os.environ.get('LOOK_OUT', OUT) if LOOK else OUT, f'{stem}_{LOOK}_320.png' if LOOK else stem + '_320.png')
     bpy.ops.render.render(write_still=True)
-    upscale3(scene.render.filepath, os.path.join(OUT, stem + '_x3.png'))
+    upscale3(scene.render.filepath, scene.render.filepath.replace('_320.png', '_x3.png'))
+if LOOK:
+    raise SystemExit(0)
 scene.camera = cam_main
 shop_light.hide_render = shelf_light.hide_render = hand_light.hide_render = False
 bpy.data.objects['L_window'].hide_render = False
 bpy.data.lights['L_fill'].energy = fill_full
-for o in slats:
+for o in slats + ACC:
     o.hide_render = False
 
 # ── экспорт ─────────────────────────────────────────────────────────────────
