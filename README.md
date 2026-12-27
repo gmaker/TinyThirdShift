@@ -2,7 +2,7 @@
 
 Карточный рогалик на одну комнату. Ночная смена в советском НИИ: институт проверяет, может ли ЭВМ заменить оператора, и вы играете против неё в карты за своё рабочее место.
 
-**[▶ Играть в браузере](https://gmaker.github.io/TinyThirdShift/)**
+**[▶ Играть в браузере](https://gmaker.itch.io/the-third-shift)**
 
 ![Институт ночью — главное меню](art/preview_x3.png)
 
@@ -132,6 +132,6 @@ blender --background --python art/build_hall.py
 
 A one-room card roguelike. A night shift at a Soviet research institute: management is testing whether the mainframe can replace the operator, and you play cards against it for your job.
 
-**[▶ Play in the browser](https://gmaker.github.io/TinyThirdShift/)** — the language switch is in Settings.
+**[▶ Play in the browser](https://gmaker.itch.io/the-third-shift)** — the language switch is in Settings.
 
 Raw WebGL2 and ES modules, no libraries, no build step. Scenes are built by Blender scripts; all sound is synthesised at runtime. Run locally with `node tools/serve.mjs`.
