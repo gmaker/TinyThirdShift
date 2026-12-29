@@ -1,22 +1,23 @@
 """Машинный зал — основная игровая сцена «Третьей смены».
 
 Запуск:  blender --background --python build_room.py
-Создаёт рядом: room.blend, room.glb, preview_room_320.png / _x3.png,
-               preview_room_shop_320.png / _x3.png
+Создаёт рядом: room.blend, room.glb, preview_room_240.png / _x3.png,
+               preview_room_shop_240.png / _x3.png
 С переменной окружения LOOK=<программа> ничего не сохраняет и не экспортирует, а только рендерит зал в облике
 этой программы (src/game/Looks.js: краска, сукно, стол, лампа в углу, машина) — в папку LOOK_OUT или рядом.
 
 Игрок нависает над игорным столом, напротив в темноте — ЭВМ. Единицы — метры, Z вверх, игрок смотрит по +Y.
-Весь интерфейс — предметы на столе:
+Кадр вертикальный, 240 x 426 (телефон в руке): стол узкий и глубокий, всё стоит рядами от игрока к машине.
+Весь интерфейс — предметы на столе, снизу вверх по экрану:
+  пульт у руки  клавиша сброса key_7, ваш запас tablo_out и что с ним сделает ход tablo_dout, кнопка btn_start
+                (слова на клавише и на кнопке игра пишет сама)
   места хода    play_slot_N (куда ложится карта) и разметка play_mark_N на сукне
-  лоток ЭВМ     foe_ledge, центр ряда её карт — foe_slot
-  считыватель   reader_*; reader_card — где карта стоит перед щелью
-  колода        deck, верх стопки — deck_top
-  пуск / сброс  btn_start, key_7
-  табло         справа: tablo_* (семисегментные, каждый сегмент — объект)
-  пульт слева   маршрут квартала route_lamp_N и тумблеры модулей toggle_N
-  выговоры      reprimand_N на планшете
-  завхоз        окошко hatch_* на правой стене (камера Cam_shop)
+  средний ряд   колода deck (верх стопки — deck_top), считыватель reader_* (reader_card — где карта стоит
+                перед щелью), планшет с выговорами reprimand_N
+  лоток ЭВМ     foe_ledge, центр ряда её карт — foe_slot; над ним её запас tablo_norm и прогноз tablo_dnorm
+  стойки        по бокам лотка: слева маршрут квартала route_lamp_N (снизу вверх, наверху комиссия),
+                справа тумблеры модулей toggle_N
+  завхоз        окошко hatch_* на правой стене (камера Cam_shop), под прилавком две клавиши
   облик         у каждой программы свой кабинет: игра перекрашивает wall_*_lo, desk_baize, foe_ledge_felt, desk_top,
                 desk_pedestal_*, glamp_shade и надевает на машину acc_visor / acc_third / acc_horns (здесь они есть все)
 Рука игрока в сцене не лежит: игра держит её перед камерой (src/game/CardMesh.js, handPose).
@@ -69,7 +70,7 @@ for key, rgb, *e in [
     ('console_dk', (0.11, 0.145, 0.16)), ('cabinet', (0.15, 0.20, 0.22)),
     ('panel_black', (0.03, 0.035, 0.04)), ('chrome', (0.40, 0.41, 0.43)),
     ('metal', (0.07, 0.08, 0.09)), ('ink', (0.03, 0.03, 0.03)),
-    ('seg_on', (1.0, 0.33, 0.05), 3.0), ('seg_off', (0.09, 0.03, 0.012)),
+    ('seg_on', (1.0, 0.33, 0.05), 3.0), ('seg_off', (0.045, 0.016, 0.008)),
     ('lamp_off', (0.10, 0.09, 0.06)), ('lamp_amber', (1.0, 0.58, 0.14), 2.5),
     ('lamp_green', (0.30, 1.0, 0.40), 2.0), ('lamp_red', (1.0, 0.10, 0.05), 2.5),
     ('btn_red', (0.55, 0.04, 0.03)), ('key', (0.45, 0.43, 0.36)),
@@ -156,21 +157,22 @@ def empty(name, loc, rot=(0, 0, 0)):
     return e
 
 # ── комната: 3.4 x 3.5 x 2.7, нижние 1.5 м стен — зелёная краска ─────────────
-RX, Y0, Y1, RH = 1.7, -2.0, 1.5, 2.7
+RX, RXR, Y0, Y1, RH = 1.7, 1.7, -2.0, 1.7, 2.7
 YC, YL = (Y0 + Y1) / 2, Y1 - Y0
+XC, XL = (RXR - RX) / 2, RX + RXR
 bm = bmesh.new()
 nx, ny = 10, 10
 for i in range(nx):
     for j in range(ny):
-        xa, xb = -RX + i * 2 * RX / nx, -RX + (i + 1) * 2 * RX / nx
+        xa, xb = -RX + i * XL / nx, -RX + (i + 1) * XL / nx
         ya, yb = Y0 + j * YL / ny, Y0 + (j + 1) * YL / ny
         f = bm.faces.new([bm.verts.new(c) for c in ((xa, ya, 0), (xb, ya, 0), (xb, yb, 0), (xa, yb, 0))])
         f.material_index = (i + j) % 2
 bm_object('floor', bm, ['floor_a', 'floor_b'])
-box('ceiling', (2 * RX + 0.2, YL + 0.2, 0.1), (0, YC, RH + 0.05), 'ceiling')
+box('ceiling', (XL + 0.2, YL + 0.2, 0.1), (XC, YC, RH + 0.05), 'ceiling')
 for name, size_lo, loc_lo in [
-        ('wall_back', (2 * RX + 0.2, 0.1, 1.0), (0, Y1 + 0.05, 0)),
-        ('wall_front', (2 * RX + 0.2, 0.1, 1.0), (0, Y0 - 0.05, 0)),
+        ('wall_back', (XL + 0.2, 0.1, 1.0), (XC, Y1 + 0.05, 0)),
+        ('wall_front', (XL + 0.2, 0.1, 1.0), (XC, Y0 - 0.05, 0)),
         ('wall_left', (0.1, YL, 1.0), (-RX - 0.05, YC, 0))]:
     sx, sy, _ = size_lo
     x, y, _ = loc_lo
@@ -182,26 +184,26 @@ for name, y0, y1, z0, z1, m in (
         ('below', Y0, Y1, 0, HOLE_Z0, 'wall_green'), ('above', Y0, Y1, HOLE_Z1, RH, 'wall_white'),
         ('side_a_lo', Y0, HOLE_Y0, HOLE_Z0, 1.5, 'wall_green'), ('side_a_hi', Y0, HOLE_Y0, 1.5, HOLE_Z1, 'wall_white'),
         ('side_b_lo', HOLE_Y1, Y1, HOLE_Z0, 1.5, 'wall_green'), ('side_b_hi', HOLE_Y1, Y1, 1.5, HOLE_Z1, 'wall_white')):
-    box(f'wall_right_{name}', (0.1, y1 - y0, z1 - z0), (RX + 0.05, (y0 + y1) / 2, (z0 + z1) / 2), m)
-box('stripe_back', (2 * RX, 0.012, 0.03), (0, Y1 - 0.004, 1.5), 'wall_stripe')
+    box(f'wall_right_{name}', (0.1, y1 - y0, z1 - z0), (RXR + 0.05, (y0 + y1) / 2, (z0 + z1) / 2), m)
+box('stripe_back', (XL, 0.012, 0.03), (XC, Y1 - 0.004, 1.5), 'wall_stripe')
 box('stripe_left', (0.012, YL, 0.03), (-RX + 0.004, YC, 1.5), 'wall_stripe')
-box('stripe_right_a', (0.012, HOLE_Y0 - Y0, 0.03), (RX - 0.004, (Y0 + HOLE_Y0) / 2, 1.5), 'wall_stripe')
-box('stripe_right_b', (0.012, Y1 - HOLE_Y1, 0.03), (RX - 0.004, (HOLE_Y1 + Y1) / 2, 1.5), 'wall_stripe')
+box('stripe_right_a', (0.012, HOLE_Y0 - Y0, 0.03), (RXR - 0.004, (Y0 + HOLE_Y0) / 2, 1.5), 'wall_stripe')
+box('stripe_right_b', (0.012, Y1 - HOLE_Y1, 0.03), (RXR - 0.004, (HOLE_Y1 + Y1) / 2, 1.5), 'wall_stripe')
 box('ceiling_lamp', (0.2, 1.2, 0.06), (0, -0.3, RH - 0.03), 'frame')      # не горит
 box('door', (0.9, 0.06, 2.0), (0.7, Y0 + 0.02, 1.0), 'door')
 box('door_frame', (1.04, 0.04, 2.1), (0.7, Y0 + 0.005, 1.05), 'frame')
 
-# ── стол: игорный, шире кадра; камера висит над ним, как в карточных играх ───
+# ── стол: игорный, узкий и глубокий — под вертикальный кадр; камера висит над ним, как в карточных играх ───
 DZ = 0.78                                          # высота столешницы
-TY0, TY1 = -0.66, 0.66                             # ближний и дальний край
-TYC, TYL, TW = (TY0 + TY1) / 2, TY1 - TY0, 2.6
+TY0, TY1 = -0.66, 0.76                             # ближний и дальний край
+TYC, TYL, TW = (TY0 + TY1) / 2, TY1 - TY0, 1.56
 box('desk_top', (TW, TYL, 0.05), (0, TYC, DZ - 0.025), 'desk_wood')
 box('desk_baize', (TW - 0.14, TYL - 0.14, 0.004), (0, TYC, DZ + 0.001), 'baize')
 for name, size, loc in (('near', (TW, 0.07, 0.03), (0, TY0 + 0.035, DZ + 0.015)), ('far', (TW, 0.07, 0.03), (0, TY1 - 0.035, DZ + 0.015)),
                         ('left', (0.07, TYL, 0.03), (-TW / 2 + 0.035, TYC, DZ + 0.015)), ('right', (0.07, TYL, 0.03), (TW / 2 - 0.035, TYC, DZ + 0.015))):
     box(f'desk_rail_{name}', size, loc, 'door')    # мягкий борт
-for sx in (-0.95, 0.95):
-    box(f'desk_pedestal_{sx:+.0f}', (0.4, 0.9, DZ - 0.05), (sx, 0, (DZ - 0.05) / 2), 'desk_wood')
+for sx in (-0.55, 0.55):
+    box(f'desk_pedestal_{sx:+.0f}', (0.3, 0.9, DZ - 0.05), (sx, 0, (DZ - 0.05) / 2), 'desk_wood')
 for sx in (-1, 1):                                 # латунные уголки на дальних углах
     box(f'desk_corner_{sx:+d}', (0.11, 0.11, 0.034), (sx * (TW / 2 - 0.055), TY1 - 0.055, DZ + 0.017), 'brass')
 
@@ -211,7 +213,7 @@ FONT = {0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '11
         8: '111101111101111', 9: '111101111001111'}
 CW, CH = 0.125, 0.175                              # карта вертикальная, 15 x 21 «пиксель»
 CU = CW / 15
-PLAY_S, FOE_S, DECK_S = 1.6, 1.75, 1.45            # во сколько раз карта крупнее на своём месте, на лотке ЭВМ и в колоде
+PLAY_S, FOE_S, DECK_S = 1.6, 1.75, 1.3            # во сколько раз карта крупнее на своём месте, на лотке ЭВМ и в колоде
 
 def flat(name, rects, m, loc, rot=(0, 0, 0), parent=None):
     """Плоская разметка: прямоугольники (x0, y0, x1, y1) в локальной плоскости XY, одним объектом."""
@@ -239,55 +241,47 @@ def digit(n, px, cx=0.0, cy=0.0):
 
 # места под ваш ход: четыре рамки с номерами, карты играются слева направо.
 # Пустышка play_slot_N — поза карты; разметка play_mark_N гаснет в игре, пока место не куплено.
-SLOT_Y, SLOT_STEP = -0.085, 0.23
+SLOT_Y, SLOT_STEP = -0.17, 0.215
 for k in range(4):
     x = (k - 1.5) * SLOT_STEP
     empty(f'play_slot_{k}', (x, SLOT_Y, DZ + 0.010), (0.04, 0, 0))
-    flat(f'play_mark_{k}', brackets(CW * PLAY_S + 0.014, CH * PLAY_S + 0.014) + digit(k + 1, 0.024),
+    flat(f'play_mark_{k}', brackets(CW * PLAY_S + 0.008, CH * PLAY_S + 0.014) + digit(k + 1, 0.024),
          'stencil', (x, SLOT_Y, DZ + 0.0042))
 # считыватель: за рядом мест, карты по очереди встают над щелью и уходят в неё
-RDY = 0.10
+RDY = 0.035
 box('reader_bezel', (0.36, 0.07, 0.014), (0, RDY, DZ + 0.007), 'chrome')
 box('reader_slot', (0.29, 0.02, 0.016), (0, RDY, DZ + 0.007), 'ink')
 box('reader_lamp', (0.018, 0.018, 0.008), (0.163, RDY, DZ + 0.016), 'lamp_green')
 empty('reader_card', (0, RDY, DZ + CH * PLAY_S / 2 + 0.008), (math.pi / 2, 0, 0))
 
-# слева у вас: колода и клавиша сброса
-DKX, DKY, DKR = -0.80, -0.44, 0.06
+# слева от считывателя — колода
+DKX, DKY, DKR = -0.395, 0.115, 0.05
 DKW, DKH = CW * DECK_S, CH * DECK_S
 box('deck', (DKW, DKH, 0.05), (DKX, DKY, DZ + 0.025), 'card', rot=(0, 0, DKR))
 for k in range(4):
     box(f'deck_line_{k}', (DKW + 0.002, DKH + 0.002, 0.002), (DKX, DKY, DZ + 0.01 + k * 0.01), 'ink', rot=(0, 0, DKR))
 box('deck_edge', (DKW, DKH, 0.002), (DKX, DKY, DZ + 0.0505), 'ink', rot=(0, 0, DKR))               # рубашка: тёмная, в линейку, как бланк
 flat('deck_back', [(-DKW / 2 + 0.008, -DKH / 2 + 0.008, DKW / 2 - 0.008, DKH / 2 - 0.008)], 'card_back', (DKX, DKY, DZ + 0.0522), (0, 0, DKR))
-flat('deck_rules', [(-DKW / 2 + 0.025, y - 0.004, DKW / 2 - 0.025, y + 0.004) for y in (-0.08, -0.04, 0.0, 0.04, 0.08)],
+flat('deck_rules', [(-DKW / 2 + 0.022, y - 0.004, DKW / 2 - 0.022, y + 0.004) for y in (-0.072, -0.036, 0.0, 0.036, 0.072)],
      'stencil', (DKX, DKY, DZ + 0.0528), (0, 0, DKR))
 empty('deck_top', (DKX, DKY, DZ + 0.056), (0, 0, DKR))
-KX, KY = -0.80, -0.235                             # клавиша «сброс»: две встречные стрелки
-box('key_base', (0.15, 0.105, 0.012), (KX, KY, DZ + 0.006), 'metal')
-box('key_7', (0.125, 0.08, 0.022), (KX, KY, DZ + 0.02), 'suit_y')
-for sign, dy in ((1, 0.016), (-1, -0.016)):
-    box(f'key_7_shaft_{sign:+d}', (0.058, 0.009, 0.002), (KX - sign * 0.008, KY + dy, DZ + 0.032), 'ink')
-    box(f'key_7_head_{sign:+d}', (0.014, 0.026, 0.002), (KX + sign * 0.028, KY + dy, DZ + 0.032), 'ink')
 
-# справа у вас: кнопка ПУСК (стрелка от вас) и лоток с талонами
-BX = 0.80
-cyl('btn_start_base', 0.085, 0.016, (BX, DKY, DZ + 0.008), 'chrome', verts=10)
-btn = cyl('btn_start', 0.066, 0.035, (BX, DKY, DZ + 0.032), 'btn_red', verts=10)
-for nm, size, y in (('shaft', (0.018, 0.04, 0.003), -0.016), ('head_0', (0.058, 0.013, 0.003), 0.008),
-                    ('head_1', (0.038, 0.013, 0.003), 0.020), ('head_2', (0.018, 0.012, 0.003), 0.031)):
-    box(f'btn_start_{nm}', size, (0, y, 0.019), 'paper', parent=btn)        # едут вместе с кнопкой
-box('talon_tray', (0.20, 0.12, 0.014), (BX, KY, DZ + 0.007), 'metal')
-for k, s_ in enumerate(('y', 'g', 'y')):
-    box(f'talon_{k}', (0.06, 0.035, 0.003), (BX - 0.03 + k * 0.03, KY - 0.01 + k * 0.012, DZ + 0.016 + k * 0.001),
-        'suit_' + s_, rot=(0, 0, 0.3 * k - 0.2))
+# справа от считывателя — планшет: на нём приказ, выговоры ложатся стопкой со сдвигом
+CBX, CBY, CBR = 0.395, 0.115, -0.06
+box('clipboard', (0.19, 0.225, 0.01), (CBX, CBY, DZ + 0.005), 'cork', rot=(0, 0, CBR))
+box('clipboard_clip', (0.08, 0.025, 0.012), (CBX + 0.006, CBY + 0.10, DZ + 0.016), 'chrome', rot=(0, 0, CBR))
+for k in range(4):
+    px, py, pz = CBX - 0.018 + k * 0.012, CBY - 0.004 - k * 0.010, DZ + 0.012 + k * 0.004
+    tilt = (0, 0, CBR + random.uniform(-0.10, 0.10))
+    box(f'reprimand_{k}', (0.14, 0.17, 0.003), (px, py, pz), 'paper', rot=tilt)
+    box(f'reprimand_{k}_stamp', (0.05, 0.03, 0.002), (px + 0.03, py - 0.05, pz + 0.003), 'suit_r', rot=tilt)
 
 # семисегментные индикаторы: в локальной плоскости XY панели, лицом к +Z
 SEG = {'0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgecd',
        '7': 'abc', '8': 'abcdefg', '9': 'abfgcd', '-': 'g', ' ': ''}
-def display(name, panel, cx, cy, text, w=0.036, h=0.075, t=0.009, pitch=0.062):
+def display(name, panel, cx, cy, text, w=0.036, h=0.075, t=0.009, pitch=0.062, pad=(0.05, 0.045)):
     """Три знака: запас или его изменение. Каждый сегмент — отдельный объект, игра зажигает их сама."""
-    box(f'{name}_window', (pitch * 2 + w + 0.05, h + 0.045, 0.006), (cx, cy, 0.003), 'panel_black', parent=panel)
+    box(f'{name}_window', (pitch * 2 + w + pad[0], h + pad[1], 0.006), (cx, cy, 0.003), 'panel_black', parent=panel)
     geo = {'a': (0, h / 2, w, t), 'd': (0, -h / 2, w, t), 'g': (0, 0, w, t),
            'f': (-w / 2, h / 4, t, h / 2), 'b': (w / 2, h / 4, t, h / 2),
            'e': (-w / 2, -h / 4, t, h / 2), 'c': (w / 2, -h / 4, t, h / 2)}
@@ -296,43 +290,71 @@ def display(name, panel, cx, cy, text, w=0.036, h=0.075, t=0.009, pitch=0.062):
             box(f'{name}_{i}_{s_}', (sx, sy, 0.004), (cx + (i - 1) * pitch + dx, cy + dy, 0.008),
                 'seg_on' if s_ in SEG[ch] else 'seg_off', parent=panel)
 
-# ── два табло справа: на верхнем оба запаса, на нижнем — что с ними сделает ход ──
-SX, SY = 0.775, -0.02
-SCORE_TILT = math.radians(42)
-prism('score_box', [(SY - 0.121, DZ), (SY + 0.21, DZ), (SY + 0.21, DZ + 0.268), (SY + 0.180, DZ + 0.268)], SX - 0.26, SX + 0.26, 'console')
-score = empty('score_panel', (SX, SY - 0.005, DZ + 0.107), (SCORE_TILT, 0, 0))
-box('score_frame_hp', (0.49, 0.135, 0.004), (0, 0.068, 0.001), 'chrome', parent=score)
-box('score_frame_turn', (0.49, 0.115, 0.004), (0, -0.068, 0.001), 'chrome', parent=score)
-display('tablo_norm', score, -0.118, 0.068, ' 29')          # слева — её
-display('tablo_out', score, 0.118, 0.068, ' 20')            # справа — ваш
-display('tablo_dnorm', score, -0.118, -0.068, ' -5', h=0.06)
-display('tablo_dout', score, 0.118, -0.068, ' -4', h=0.06)
-# над столбцами — кто есть кто, без слов: слева маленькая машина, справа оператор
-IY = 0.190
-for cx, nm in ((-0.118, 'foe'), (0.118, 'you')):
-    box(f'score_plaque_{nm}', (0.20, 0.094, 0.006), (cx, IY, 0.003), 'panel_black', parent=score)
-box('score_foe_body', (0.15, 0.072, 0.008), (-0.118, IY, 0.008), 'console', parent=score)
-for side, nm in ((-1, 'L'), (1, 'R')):
-    cyl(f'score_foe_reel_{nm}', 0.021, 0.006, (-0.118 + side * 0.036, IY + 0.010, 0.014), 'reel', verts=10, parent=score)
-    box(f'score_foe_eye_{nm}', (0.013, 0.013, 0.004), (-0.118 + side * 0.036, IY + 0.010, 0.019), 'lamp_amber', parent=score)   # в игре повторяют зрачки машины
-box('score_foe_mouth', (0.062, 0.011, 0.004), (-0.118, IY - 0.024, 0.014), 'panel_black', parent=score)
-cyl('score_you_head', 0.024, 0.008, (0.118, IY + 0.016, 0.010), 'paper', verts=10, parent=score)
-box('score_you_body', (0.090, 0.030, 0.008), (0.118, IY - 0.028, 0.010), 'paper', parent=score)
-box('score_you_neck', (0.028, 0.02, 0.008), (0.118, IY - 0.010, 0.010), 'paper', parent=score)
-box('score_you_badge', (0.018, 0.013, 0.004), (0.118 + 0.024, IY - 0.028, 0.016), 'suit_r', parent=score)
+# ── пульт у руки: клавиша сброса, ваш запас и что с ним сделает ход, кнопка пуска ──
+# Слова на клавише и на кнопке пишет игра (их два языка), поэтому значков на них нет.
+KX, KY, BX = -0.30, -0.42, 0.30
+box('key_base', (0.18, 0.13, 0.012), (KX, KY, DZ + 0.006), 'metal')
+box('key_7', (0.155, 0.105, 0.022), (KX, KY, DZ + 0.02), 'suit_y')
+cyl('btn_start_base', 0.088, 0.016, (BX, KY, DZ + 0.008), 'chrome', verts=12)
+cyl('btn_start', 0.072, 0.035, (BX, KY, DZ + 0.032), 'btn_red', verts=12)
+YP0, YP1, YPLO, YPHI, YPW = KY - 0.068, KY + 0.068, 0.018, 0.075, 0.38
+prism('you_box', [(YP0, DZ), (YP1, DZ), (YP1, DZ + YPHI), (YP0, DZ + YPLO)], -YPW / 2, YPW / 2, 'console')
+YP_TILT = math.atan2(YPHI - YPLO, YP1 - YP0)
+yn = Vector((0, -math.sin(YP_TILT), math.cos(YP_TILT)))
+you = empty('you_panel', Vector((0, KY, DZ + (YPLO + YPHI) / 2)) + yn * 0.001, (YP_TILT, 0, 0))
+box('you_frame_hp', (0.190, 0.122, 0.004), (-0.090, 0, 0.001), 'chrome', parent=you)
+box('you_frame_turn', (0.164, 0.104, 0.004), (0.100, 0, 0.001), 'chrome', parent=you)
+display('tablo_out', you, -0.090, 0, ' 20', w=0.032, h=0.070, pitch=0.052, pad=(0.040, 0.036))     # слева — запас
+display('tablo_dout', you, 0.100, 0, ' -4', w=0.028, h=0.056, t=0.008, pitch=0.045, pad=(0.034, 0.034))   # справа — что с ним сделает ход
 
-# ── пульт слева: низкий клин, чтобы не заслонять дальний угол стола. Сверху — маршрут квартала ──
-# (восемь ламп: пройдено / сейчас / впереди, последняя — комиссия), снизу — тумблеры модулей.
-PX0 = -0.775
-P_FRONT, P_BACK, P_LO, P_HI = SY - 0.121, SY + 0.21, 0.022, 0.125
-prism('route_box', [(P_FRONT, DZ), (P_BACK, DZ), (P_BACK, DZ + P_HI), (P_FRONT, DZ + P_LO)], PX0 - 0.26, PX0 + 0.26, 'console')
-P_TILT = math.atan2(P_HI - P_LO, P_BACK - P_FRONT)
-pn = Vector((0, -math.sin(P_TILT), math.cos(P_TILT)))
-panel = empty('route_panel', Vector((PX0, (P_FRONT + P_BACK) / 2, DZ + (P_LO + P_HI) / 2)) + pn * 0.001, (P_TILT, 0, 0))
-RY = 0.082                                         # маршрут: крупные лампы зигзагом, последняя — комиссия, в кольце
-box('route_plate', (0.49, 0.160, 0.004), (0, RY, 0.002), 'panel_black', parent=panel)
-route_at = [(-0.203 + k * 0.058, RY + (0.030 if k % 2 else -0.030)) for k in range(8)]
-route_at[7] = (route_at[7][0] - 0.004, RY + 0.022)
+# ── лоток на сукне: сюда машина выкладывает свои карты, наклон — к игроку ──
+LW = 0.76
+LEDGE = [(0.25, DZ), (0.62, DZ), (0.62, DZ + 0.20), (0.47, DZ + 0.20)]
+prism('foe_ledge', LEDGE, -LW / 2, LW / 2, 'wood')
+LA = math.atan2(LEDGE[3][1] - LEDGE[0][1], LEDGE[3][0] - LEDGE[0][0])
+lc = (Vector((0, LEDGE[0][0], LEDGE[0][1])) + Vector((0, LEDGE[3][0], LEDGE[3][1]))) / 2
+ln = Vector((0, -math.sin(LA), math.cos(LA)))
+LEDGE_C, LEDGE_N = lc, ln
+box('foe_ledge_felt', (LW - 0.05, 0.285, 0.003), lc + ln * 0.002, 'baize', rot=(LA, 0, 0))
+flat('foe_mark', brackets(LW - 0.09, 0.26, arm=0.06), 'stencil', lc + ln * 0.0045, (LA, 0, 0))
+empty('foe_slot', lc + ln * 0.008, (LA, 0, 0))
+# над лотком, стоймя: её запас и что с ним сделает ход; слева маленькая машина — чьи это числа
+FBY, FBZ, FBH, FBW = 0.50, DZ + 0.20, 0.14, 0.64
+box('foe_board', (FBW, 0.03, FBH), (0, FBY + 0.015, FBZ + FBH / 2), 'console')
+foe_panel = empty('foe_panel', (0, FBY - 0.001, FBZ + FBH / 2), (math.pi / 2, 0, 0))
+box('foe_frame_hp', (0.226, 0.128, 0.004), (-0.005, 0, 0.001), 'chrome', parent=foe_panel)
+box('foe_frame_turn', (0.196, 0.110, 0.004), (0.214, 0, 0.001), 'chrome', parent=foe_panel)
+display('tablo_norm', foe_panel, -0.005, 0, ' 29', pad=(0.046, 0.040))
+display('tablo_dnorm', foe_panel, 0.214, 0, ' -5', w=0.030, h=0.060, t=0.008, pitch=0.054, pad=(0.044, 0.038))
+IX = -0.222
+box('score_plaque_foe', (0.170, 0.110, 0.006), (IX, 0, 0.003), 'panel_black', parent=foe_panel)
+box('score_foe_body', (0.150, 0.080, 0.008), (IX, 0, 0.008), 'console', parent=foe_panel)
+for side, nm in ((-1, 'L'), (1, 'R')):
+    cyl(f'score_foe_reel_{nm}', 0.021, 0.006, (IX + side * 0.036, 0.012, 0.014), 'reel', verts=10, parent=foe_panel)
+    box(f'score_foe_eye_{nm}', (0.013, 0.013, 0.004), (IX + side * 0.036, 0.012, 0.019), 'lamp_amber', parent=foe_panel)   # в игре повторяют зрачки машины
+box('score_foe_mouth', (0.062, 0.011, 0.004), (IX, -0.024, 0.014), 'panel_black', parent=foe_panel)
+
+# ── две стойки по бокам лотка: слева маршрут квартала, справа модули ──
+# Лицо стойки наклонено к игроку; на нём всё стоит столбцом, чтобы читалось в узком кадре.
+PXC, PWD, PH = 0.495, 0.19, 0.42
+PILLAR = [(0.29, DZ), (0.56, DZ), (0.56, DZ + PH), (0.42, DZ + PH)]
+PTOP = DZ + PH
+P_RX = math.atan2(PILLAR[3][1] - PILLAR[0][1], PILLAR[3][0] - PILLAR[0][0])       # поворот панели: её Y идёт вверх по лицу
+pc = (Vector((0, *PILLAR[0])) + Vector((0, *PILLAR[3]))) / 2
+pn = Vector((0, -math.sin(P_RX), math.cos(P_RX)))
+PLEN = (Vector(PILLAR[3]) - Vector(PILLAR[0])).length
+def pillar(tag, side):
+    x = side * PXC
+    prism(f'{tag}_box', PILLAR, x - PWD / 2, x + PWD / 2, 'console')
+    box(f'{tag}_cap', (PWD + 0.02, 0.16, 0.012), (x, 0.49, PTOP + 0.006), 'chrome')
+    panel = empty(f'{tag}_panel', pc + pn * 0.001 + Vector((x, 0, 0)), (P_RX, 0, 0))
+    box(f'{tag}_plate', (PWD - 0.03, PLEN - 0.03, 0.004), (0, 0, 0.002), 'panel_black', parent=panel)
+    return panel
+
+# маршрут: восемь ламп снизу вверх (пройдено / сейчас / впереди), наверху, в кольце, — комиссия
+panel = pillar('route', -1)
+route_at = [((0.024 if k % 2 else -0.024), -0.176 + k * 0.047) for k in range(8)]
+route_at[7] = (0.0, 0.166)
 for k, (x, y) in enumerate(route_at):
     if k:
         x0, y0 = route_at[k - 1]
@@ -345,122 +367,55 @@ for k, (x, y) in enumerate(route_at):
     # на превью — как в середине квартала: две смены сданы, одна провалена, четвёртая идёт
     box(f'route_lamp_{k}', (0.054 if big else 0.040,) * 2 + (0.006,), (x, y, 0.010),
         ('lamp_green', 'lamp_green', 'lamp_red', 'lamp_amber')[k] if k < 4 else 'lamp_off', parent=panel)
-TGY = -0.088                                       # модули: 6 мест, 2 занято (в игре — по купленным)
-box('toggle_plate', (0.49, 0.135, 0.004), (0, TGY, 0.002), 'panel_black', parent=panel)
+
+# модули: 6 мест сверху вниз, 2 занято (в игре — по купленным)
+panel = pillar('toggle', 1)
 for k in range(6):
-    u, on = -0.19 + k * 0.076, k < 2
-    box(f'toggle_lamp_{k}', (0.022, 0.022, 0.008), (u, TGY + 0.040, 0.008), 'lamp_green' if on else 'lamp_off', parent=panel)
-    cyl(f'toggle_nut_{k}', 0.017, 0.008, (u, TGY - 0.02, 0.008), 'chrome' if on else 'metal', verts=6, parent=panel)
+    v, on = 0.166 - k * 0.066, k < 2
+    box(f'toggle_lamp_{k}', (0.026, 0.026, 0.008), (-0.040, v, 0.008), 'lamp_green' if on else 'lamp_off', parent=panel)
+    cyl(f'toggle_nut_{k}', 0.018, 0.008, (0.030, v - 0.004, 0.008), 'chrome' if on else 'metal', verts=6, parent=panel)
     if on:
-        cyl(f'toggle_{k}', 0.008, 0.05, (u, TGY - 0.012, 0.030), 'chrome', rot=(-0.4, 0, 0), verts=6, parent=panel)
+        cyl(f'toggle_{k}', 0.008, 0.05, (0.030, v + 0.004, 0.030), 'chrome', rot=(-0.4, 0, 0), verts=6, parent=panel)
 
-# лоток на сукне: сюда машина выкладывает свои карты, наклон — к игроку
-LEDGE = [(0.15, DZ), (0.50, DZ), (0.50, DZ + 0.22), (0.37, DZ + 0.22)]
-prism('foe_ledge', LEDGE, -0.50, 0.50, 'wood')
-LA = math.atan2(LEDGE[3][1] - LEDGE[0][1], LEDGE[3][0] - LEDGE[0][0])
-lc = (Vector((0, LEDGE[0][0], LEDGE[0][1])) + Vector((0, LEDGE[3][0], LEDGE[3][1]))) / 2
-ln = Vector((0, -math.sin(LA), math.cos(LA)))
-LEDGE_C, LEDGE_N = lc, ln
-box('foe_ledge_felt', (0.94, 0.30, 0.003), lc + ln * 0.002, 'baize', rot=(LA, 0, 0))
-flat('foe_mark', brackets(0.90, 0.27, arm=0.06), 'stencil', lc + ln * 0.0045, (LA, 0, 0))
-empty('foe_slot', lc + ln * 0.008, (LA, 0, 0))
-# провода от лотка к приборам: машина сама читает стол
-for nm, pts in (('L', ((-0.50, 0.30), (-0.60, 0.235), (-0.66, 0.19))), ('R', ((0.50, 0.30), (0.56, 0.25), (0.60, 0.19)))):
-    for k in range(len(pts) - 1):
-        rod(f'cable_{nm}_{k}', (*pts[k], DZ + 0.012), (*pts[k + 1], DZ + 0.012), 0.009, 'bakelite')
+# ── на стойках: слева лампа с зелёным плафоном — свой круг света на маршруте; справа чай и пепельница ──
+GLX, GLY = -PXC, 0.51
+cyl('glamp_base', 0.055, 0.016, (GLX, GLY, PTOP + 0.020), 'brass', verts=10)
+cyl('glamp_stem', 0.010, 0.13, (GLX, GLY, PTOP + 0.090), 'brass', verts=6)
+rod('glamp_arm', (GLX, GLY, PTOP + 0.150), (GLX, GLY - 0.06, PTOP + 0.180), 0.009, 'brass')
+box('glamp_shade', (0.21, 0.10, 0.06), (GLX, GLY - 0.08, PTOP + 0.185), 'lamp_shade')
+box('glamp_cap', (0.16, 0.05, 0.018), (GLX, GLY - 0.08, PTOP + 0.222), 'brass')
+box('glamp_glow', (0.16, 0.06, 0.010), (GLX, GLY - 0.08, PTOP + 0.151), 'bulb')
 
-# ── дальний левый угол стола: настольная лампа, телефон, чай, пепельница, выговоры ──
-GLX, GLY = -1.14, 0.38                             # лампа с зелёным плафоном: свой круг света в углу
-cyl('glamp_base', 0.075, 0.02, (GLX, GLY, DZ + 0.01), 'brass', verts=10)
-cyl('glamp_stem', 0.012, 0.26, (GLX, GLY, DZ + 0.15), 'brass', verts=6)
-rod('glamp_arm', (GLX, GLY, DZ + 0.27), (GLX + 0.10, GLY - 0.03, DZ + 0.30), 0.010, 'brass')
-box('glamp_shade', (0.26, 0.12, 0.07), (GLX + 0.14, GLY - 0.04, DZ + 0.31), 'lamp_shade', rot=(0, 0, -0.28))
-box('glamp_cap', (0.20, 0.06, 0.02), (GLX + 0.14, GLY - 0.04, DZ + 0.352), 'brass', rot=(0, 0, -0.28))
-box('glamp_glow', (0.20, 0.07, 0.012), (GLX + 0.14, GLY - 0.04, DZ + 0.272), 'bulb', rot=(0, 0, -0.28))
+# чай в подстаканнике, ложечка: стакан в натуральную величину (6 см в поперечнике, 9 в высоту)
+TEAX, TEAY, TEAR, TEAZ = PXC - 0.045, 0.485, 0.030, PTOP + 0.012
+cyl('tea_holder', TEAR, 0.060, (TEAX, TEAY, TEAZ + 0.030), 'chrome', verts=8)               # подстаканник — на две трети стакана
+cyl('tea_glass', TEAR - 0.004, 0.022, (TEAX, TEAY, TEAZ + 0.071), 'tea', verts=8)           # над ним сквозь стекло виден чай
+cyl('tea_rim', TEAR - 0.004, 0.008, (TEAX, TEAY, TEAZ + 0.086), 'glass', verts=8)           # до краёв не долит
+cyl('tea_top', TEAR - 0.009, 0.002, (TEAX, TEAY, TEAZ + 0.091), 'tea', verts=8)
+box('tea_handle', (0.026, 0.008, 0.040), (TEAX - TEAR - 0.011, TEAY - 0.006, TEAZ + 0.032), 'chrome', rot=(0, 0, 0.5))
+rod('tea_spoon', (TEAX - 0.008, TEAY, TEAZ + 0.07), (TEAX - 0.030, TEAY + 0.014, TEAZ + 0.122), 0.003, 'chrome', verts=4)
+empty('fx_steam', (TEAX, TEAY, TEAZ + 0.10))
 
-phone = empty('phone', (-0.87, 0.53, DZ), (0, 0, 0.30))                      # красный телефон: прямой, к начальству
-box('phone_body', (0.21, 0.16, 0.05), (0, 0, 0.025), 'phone_red', parent=phone)
-box('phone_top', (0.16, 0.11, 0.035), (0, 0.015, 0.065), 'phone_red', parent=phone)
-cyl('phone_dial', 0.05, 0.012, (0, -0.045, 0.056), 'paper', rot=(0.5, 0, 0), verts=10, parent=phone)
-cyl('phone_dial_hub', 0.02, 0.016, (0, -0.045, 0.058), 'bakelite', rot=(0.5, 0, 0), verts=8, parent=phone)
-box('phone_handset', (0.25, 0.04, 0.03), (0, 0.03, 0.105), 'bakelite', parent=phone)
-for sx in (-1, 1):
-    cyl(f'phone_cup_{sx:+d}', 0.032, 0.035, (sx * 0.105, 0.03, 0.092), 'bakelite', verts=8, parent=phone)
-
-# чай в подстаканнике, ложечка. Стакан в натуральную величину (6 см в поперечнике, 9 в высоту) и стоит
-# отдельно, между лампой и телефоном: рядом с телефоном вплотную он казался ведром
-TEAX, TEAY, TEAR = -1.00, 0.33, 0.030
-cyl('tea_holder', TEAR, 0.060, (TEAX, TEAY, DZ + 0.030), 'chrome', verts=8)               # подстаканник — на две трети стакана
-cyl('tea_glass', TEAR - 0.004, 0.022, (TEAX, TEAY, DZ + 0.071), 'tea', verts=8)           # над ним сквозь стекло виден чай
-cyl('tea_rim', TEAR - 0.004, 0.008, (TEAX, TEAY, DZ + 0.086), 'glass', verts=8)           # до краёв не долит
-cyl('tea_top', TEAR - 0.009, 0.002, (TEAX, TEAY, DZ + 0.091), 'tea', verts=8)
-box('tea_handle', (0.026, 0.008, 0.040), (TEAX + TEAR + 0.011, TEAY - 0.006, DZ + 0.032), 'chrome', rot=(0, 0, -0.5))
-rod('tea_spoon', (TEAX - 0.008, TEAY, DZ + 0.07), (TEAX - 0.034, TEAY + 0.016, DZ + 0.122), 0.003, 'chrome', verts=4)
-empty('fx_steam', (TEAX, TEAY, DZ + 0.10))
-
-ASX, ASY = -1.07, 0.55                             # пепельница, сигарета дымится
-cyl('ashtray', 0.055, 0.018, (ASX, ASY, DZ + 0.009), 'metal', verts=10)
-cyl('ashtray_ash', 0.042, 0.004, (ASX, ASY, DZ + 0.019), 'ash', verts=10)
-box('cigarette', (0.07, 0.009, 0.009), (ASX + 0.03, ASY - 0.02, DZ + 0.024), 'paper', rot=(0, 0.12, -0.6))
-box('cigarette_ember', (0.012, 0.011, 0.011), (ASX + 0.001, ASY - 0.0005, DZ + 0.028), 'ember', rot=(0, 0.12, -0.6))
-empty('fx_smoke', (ASX + 0.001, ASY, DZ + 0.036))
-
-CBX, CBY, CBR = -0.635, 0.45, -0.10                # планшет: выговоры ложатся стопкой со сдвигом
-box('clipboard', (0.22, 0.20, 0.01), (CBX, CBY, DZ + 0.005), 'cork', rot=(0, 0, CBR))
-box('clipboard_clip', (0.08, 0.025, 0.012), (CBX + 0.009, CBY + 0.09, DZ + 0.016), 'chrome', rot=(0, 0, CBR))
-for k in range(4):
-    px, py, pz = CBX - 0.03 + k * 0.018, CBY - k * 0.012, DZ + 0.012 + k * 0.004
-    tilt = (0, 0, CBR + random.uniform(-0.12, 0.12))
-    box(f'reprimand_{k}', (0.15, 0.17, 0.003), (px, py, pz), 'paper', rot=tilt)
-    box(f'reprimand_{k}_stamp', (0.05, 0.03, 0.002), (px + 0.03, py - 0.05, pz + 0.003), 'suit_r', rot=tilt)
-rod('pencil', (-0.50, 0.565, DZ + 0.012), (-0.66, 0.60, DZ + 0.012), 0.006, 'suit_y', verts=4)
-
-# ── дальний правый угол: всё высокое, иначе его не видно из-за табло ──────────────
-PNX, PNY = 0.66, 0.43                              # вымпел на подставке
-cyl('pennant_base', 0.05, 0.02, (PNX, PNY, DZ + 0.01), 'brass', verts=8)
-cyl('pennant_pole', 0.007, 0.40, (PNX, PNY, DZ + 0.21), 'brass', verts=5)
-box('pennant_bar', (0.17, 0.008, 0.008), (PNX, PNY - 0.006, DZ + 0.39), 'brass')
-bm = bmesh.new()
-f = bm.faces.new([bm.verts.new(p) for p in ((-0.075, 0, 0), (0.075, 0, 0), (0, 0, -0.24))])
-f = bm.faces.new([bm.verts.new(p) for p in ((-0.016, -0.002, -0.05), (0.016, -0.002, -0.05), (0.016, -0.002, -0.085), (-0.016, -0.002, -0.085))])
-f.material_index = 1
-o = bm_object('pennant', bm, ['pennant', 'gold'])
-o.location = (PNX, PNY - 0.012, DZ + 0.385)
-
-CFX, CFY = 0.93, 0.44                              # графин и стакан
-cyl('carafe', 0.065, 0.17, (CFX, CFY, DZ + 0.085), 'water', verts=8, r_top=0.05)
-cyl('carafe_neck', 0.024, 0.09, (CFX, CFY, DZ + 0.215), 'glass', verts=6)
-cyl('carafe_stopper', 0.03, 0.03, (CFX, CFY, DZ + 0.275), 'glass', verts=6, r_top=0.012)
-cyl('carafe_glass', 0.032, 0.085, (CFX - 0.12, CFY - 0.03, DZ + 0.0425), 'glass', verts=8)
-
-FDX, FDY = 1.135, 0.35                             # стопка дел, сверху счёты
-for k in range(4):
-    box(f'folder_{k}', (0.22, 0.31, 0.034), (FDX + random.uniform(-0.012, 0.012), FDY + random.uniform(-0.012, 0.012), DZ + 0.017 + k * 0.035),
-        'folder' if k % 2 == 0 else 'paper', rot=(0, 0, random.uniform(-0.08, 0.08)))
-abacus = empty('abacus', (FDX, FDY, DZ + 0.146), (0.03, 0, 0.10))
-for nm, size, loc in (('l', (0.014, 0.27, 0.02), (-0.095, 0, 0.01)), ('r', (0.014, 0.27, 0.02), (0.095, 0, 0.01)),
-                      ('n', (0.204, 0.014, 0.02), (0, -0.128, 0.01)), ('f', (0.204, 0.014, 0.02), (0, 0.128, 0.01))):
-    box(f'abacus_frame_{nm}', size, loc, 'wood', parent=abacus)
-for j in range(6):
-    y = -0.10 + j * 0.04
-    box(f'abacus_rod_{j}', (0.18, 0.004, 0.004), (0, y, 0.012), 'metal', parent=abacus)
-    left = random.randint(2, 6)
-    box(f'abacus_beads_{j}_a', (left * 0.014, 0.024, 0.018), (-0.088 + left * 0.007, y, 0.014), 'bead', parent=abacus)
-    box(f'abacus_beads_{j}_b', ((8 - left) * 0.014, 0.024, 0.018), (0.088 - (8 - left) * 0.007, y, 0.014), 'bakelite' if j % 3 == 1 else 'bead', parent=abacus)
+ASX, ASY = PXC + 0.045, 0.495                      # пепельница, сигарета дымится
+cyl('ashtray', 0.045, 0.018, (ASX, ASY, TEAZ + 0.009), 'metal', verts=10)
+cyl('ashtray_ash', 0.034, 0.004, (ASX, ASY, TEAZ + 0.019), 'ash', verts=10)
+box('cigarette', (0.06, 0.009, 0.009), (ASX - 0.02, ASY - 0.03, TEAZ + 0.024), 'paper', rot=(0, -0.12, 0.9))
+box('cigarette_ember', (0.012, 0.011, 0.011), (ASX - 0.001, ASY - 0.002, TEAZ + 0.028), 'ember', rot=(0, -0.12, 0.9))
+empty('fx_smoke', (ASX - 0.001, ASY, TEAZ + 0.036))
 
 # ── машина: отдельный ящик за дальним бортом. Всё на ней — дети узла machine, ──
 # игра двигает его целиком: вперёд из тени, когда бьёт; назад в темноту, когда защищается.
-MY = 0.86                                          # плоскость «лица» в покое
+MY = 0.98                                          # плоскость «лица» в покое
 machine = empty('machine', (0, MY, 0))
 def mbox(name, size, loc, m, rot=(0, 0, 0)):
     return box(name, size, loc, m, rot=rot, parent=machine)
-MB0, MB1, MWID = 0.86, 1.46, 0.98                  # низ и верх ящика, ширина
+MB0, MB1, MWID = 0.96, 1.56, 0.98                  # низ и верх ящика, ширина
 mbox('machine_body', (MWID, 0.42, MB1 - MB0), (0, 0.21, (MB0 + MB1) / 2), 'console')
 mbox('machine_face', (MWID - 0.08, 0.008, MB1 - MB0 - 0.07), (0, -0.003, (MB0 + MB1) / 2), 'console_dk')
 mbox('machine_top', (MWID + 0.04, 0.46, 0.03), (0, 0.21, MB1 + 0.015), 'chrome')
 mbox('machine_neck', (0.22, 0.22, MB0 - 0.2), (0, 0.24, (MB0 + 0.2) / 2), 'metal')
 mbox('machine_foot', (0.7, 0.5, 0.06), (0, 0.24, 0.2), 'metal')
-EZ, ER = 1.215, 0.125
+EZ, ER = MB0 + 0.355, 0.125
 for side, nm in ((-1, 'L'), (1, 'R')):
     ex = side * 0.215
     mbox(f'eye_{nm}_well', (0.30, 0.01, 0.30), (ex, -0.008, EZ), 'glass_dark')
@@ -474,7 +429,7 @@ for side, nm in ((-1, 'L'), (1, 'R')):
     mbox(f'pupil_{nm}', (0.034, 0.012, 0.034), (ex, -0.038, EZ), 'lamp_amber')
     mbox(f'brow_{nm}', (0.28, 0.03, 0.04), (ex, -0.03, EZ + ER + 0.04), 'metal')      # наклон — настроение
 # рот: динамик с рядом ламп, которые прыгают, когда она говорит
-MZ = 0.965
+MZ = MB0 + 0.105
 mbox('speaker_plate', (0.40, 0.012, 0.13), (0, -0.006, MZ), 'panel_black')
 for k in range(2):
     mbox(f'speaker_slat_{k}', (0.34, 0.01, 0.012), (0, -0.014, MZ - 0.045 + k * 0.09), 'console')
@@ -483,9 +438,9 @@ for k in range(7):
 # лампы по краям лица — просто жизнь машины
 for side in (-1, 1):
     for r in range(5):
-        mbox(f'face_lamp_{side:+d}_{r}', (0.024, 0.008, 0.024), (side * 0.41, -0.008, 1.10 + r * 0.05),
+        mbox(f'face_lamp_{side:+d}_{r}', (0.024, 0.008, 0.024), (side * 0.41, -0.008, MB0 + 0.24 + r * 0.05),
              random.choice(('lamp_off', 'lamp_amber', 'lamp_green')))
-    mbox(f'machine_ear_{side:+d}', (0.03, 0.12, 0.26), (side * (MWID / 2 + 0.015), 0.12, 1.2), 'chrome')
+    mbox(f'machine_ear_{side:+d}', (0.03, 0.12, 0.26), (side * (MWID / 2 + 0.015), 0.12, MB0 + 0.34), 'chrome')
     for z in (MB0 + 0.045, MB1 - 0.045):
         mbox(f'machine_rivet_{side:+d}_{z:.2f}', (0.022, 0.006, 0.022), (side * 0.45, -0.009, z), 'chrome')
 mbox('machine_plate', (0.26, 0.006, 0.04), (0, -0.009, MB1 - 0.045), 'chrome')            # шильдик
@@ -499,14 +454,14 @@ mbox('acc_third_rim', (0.135, 0.008, 0.135), (0, -0.006, EZ), 'chrome')
 mbox('acc_third_lamp', (0.046, 0.014, 0.046), (0, -0.020, EZ), 'lamp_red')
 for side, nm in ((-1, 'L'), (1, 'R')):                                                                  # рупоры по бокам
     hx = side * (MWID / 2 + 0.105)
-    cyl(f'acc_horns_{nm}', 0.03, 0.17, (hx, -0.03, 1.19), 'brass', rot=AX_Y, verts=8, r_top=0.10, parent=machine)
-    cyl(f'acc_horns_{nm}_dark', 0.02, 0.012, (hx, -0.118, 1.19), 'glass_dark', rot=AX_Y, verts=8, r_top=0.085, parent=machine)
-    mbox(f'acc_horns_{nm}_arm', (0.09, 0.03, 0.03), (side * (MWID / 2 + 0.035), 0.03, 1.19), 'metal')
+    cyl(f'acc_horns_{nm}', 0.03, 0.17, (hx, -0.03, MB0 + 0.33), 'brass', rot=AX_Y, verts=8, r_top=0.10, parent=machine)
+    cyl(f'acc_horns_{nm}_dark', 0.02, 0.012, (hx, -0.118, MB0 + 0.33), 'glass_dark', rot=AX_Y, verts=8, r_top=0.085, parent=machine)
+    mbox(f'acc_horns_{nm}_arm', (0.09, 0.03, 0.03), (side * (MWID / 2 + 0.035), 0.03, MB0 + 0.33), 'metal')
 
 # ── темнота вокруг машины ───────────────────────────────────────────────────
 # шкафы накопителей по бокам: бобины вращаются, лампы мигают — всё, что от них видно
 def rack(tag, x):
-    y0 = 0.95                                      # лицевая плоскость
+    y0 = 1.07                                      # лицевая плоскость
     box(f'rack_{tag}', (0.62, 0.50, 1.78), (x, y0 + 0.25, 0.89), 'cabinet')
     box(f'rack_{tag}_face', (0.54, 0.01, 0.62), (x, y0 - 0.004, 1.40), 'console_dk')
     box(f'rack_{tag}_top', (0.66, 0.54, 0.03), (x, y0 + 0.25, 1.795), 'chrome')
@@ -524,11 +479,11 @@ def rack(tag, x):
             random.choice(('lamp_off', 'lamp_amber', 'lamp_green', 'lamp_red')))
     for k in range(6):
         box(f'rack_{tag}_vent_{k}', (0.46, 0.012, 0.022), (x, y0 - 0.006, 0.55 + k * 0.075), 'metal')
-rack('L', -1.30)
-rack('R', 1.30)
+rack('L', -0.88)
+rack('R', 0.88)
 
 # фикус в кадке слева от машины: листья лезут в свет
-FX, FY = -1.02, 0.93
+FX, FY = -0.78, 0.82
 cyl('ficus_tub', 0.17, 0.34, (FX, FY, 0.17), 'door', verts=8, r_top=0.21)
 cyl('ficus_soil', 0.195, 0.02, (FX, FY, 0.335), 'floor_b', verts=8)
 rod('ficus_trunk', (FX, FY, 0.33), (FX + 0.03, FY - 0.02, 1.30), 0.018, 'wood', verts=5)
@@ -545,15 +500,15 @@ for k in range(13):
 
 # задняя стена на высоте взгляда: щиток справа от машины, план-график слева, труба вдоль плинтуса
 WYL = Y1 - 0.02
-box('fuse_box', (0.30, 0.08, 0.42), (0.76, WYL - 0.03, 1.20), 'console_dk')
-box('fuse_door', (0.24, 0.01, 0.34), (0.76, WYL - 0.074, 1.20), 'console')
-box('fuse_handle', (0.02, 0.03, 0.10), (0.85, WYL - 0.09, 1.20), 'chrome')
-box('fuse_lamp', (0.035, 0.02, 0.035), (0.69, WYL - 0.085, 1.32), 'lamp_red')
-rod('fuse_conduit', (0.76, WYL - 0.03, 1.41), (0.76, WYL - 0.03, 2.3), 0.02, 'radiator')
-box('plan_sheet', (0.36, 0.008, 0.44), (-0.72, WYL, 1.20), 'paper')
-box('plan_head', (0.30, 0.004, 0.045), (-0.72, WYL - 0.006, 1.375), 'banner')
+box('fuse_box', (0.30, 0.08, 0.42), (1.36, WYL - 0.03, 1.20), 'console_dk')
+box('fuse_door', (0.24, 0.01, 0.34), (1.36, WYL - 0.074, 1.20), 'console')
+box('fuse_handle', (0.02, 0.03, 0.10), (1.45, WYL - 0.09, 1.20), 'chrome')
+box('fuse_lamp', (0.035, 0.02, 0.035), (1.29, WYL - 0.085, 1.32), 'lamp_red')
+rod('fuse_conduit', (1.36, WYL - 0.03, 1.41), (1.36, WYL - 0.03, 2.3), 0.02, 'radiator')
+box('plan_sheet', (0.36, 0.008, 0.44), (-1.36, WYL, 1.20), 'paper')
+box('plan_head', (0.30, 0.004, 0.045), (-1.36, WYL - 0.006, 1.375), 'banner')
 for k, (hgt, m_) in enumerate(((0.10, 'suit_b'), (0.16, 'suit_g'), (0.22, 'suit_y'), (0.29, 'suit_r'))):
-    box(f'plan_bar_{k}', (0.05, 0.004, hgt), (-0.84 + k * 0.08, WYL - 0.006, 1.02 + hgt / 2), m_)
+    box(f'plan_bar_{k}', (0.05, 0.004, hgt), (-1.48 + k * 0.08, WYL - 0.006, 1.02 + hgt / 2), m_)
 rod('wall_pipe', (-RX, Y1 - 0.06, 0.93), (RX, Y1 - 0.06, 0.93), 0.03, 'radiator')
 
 # ── задняя стена над пультом ────────────────────────────────────────────────
@@ -587,7 +542,7 @@ for k in range(10):
     box(f'radiator_{k}', (0.10, 0.06, 0.55), (LXW + 0.09, -0.8 + k * 0.09, 0.55), 'radiator')
 
 # ── правая стена: окошко завхоза ────────────────────────────────────────────
-HX = RX
+HX = RXR
 # окошко завхоза в стене: рама, ставни, вывеска и лампочка — как было; за ставнями ниша с полочками
 OY, OZ, OW, OH = -0.5, 1.30, 0.80, 0.52            # центр проёма, его ширина и высота
 ND = 0.20                                          # глубина ниши (уходит в стену)
@@ -624,10 +579,11 @@ for k, w in enumerate((0.12, 0.2, 0.08)):
     box(f'hatch_sign_word_{k}', (0.004, w, 0.04), (HX - 0.022, y + w / 2, 1.72), 'paper')
     y += w + 0.03
 box('hatch_bulb', (0.05, 0.05, 0.05), (HX - 0.06, OY, 1.95), 'bulb').visible_shadow = False
-# справа от окошка две клавиши со значками: сверху «заменить товар» (две стрелки навстречу),
-# под ней «готово» (галочка) — закрыть окошко и идти дальше. Имена клавиш — контракт с игрой:
+# под прилавком две крупные клавиши со значками: слева «заменить товар» (две стрелки навстречу),
+# справа «готово» (галочка) — закрыть окошко и идти дальше. Имена клавиш — контракт с игрой:
 # hatch_reroll и hatch_bell (на месте галочки раньше был звонок).
-def wall_key(name, y, z, cap, ink, art, size=0.13):
+KEY_Z = 0.70
+def wall_key(name, y, z, cap, ink, art, size=0.19):
     """Клавиша на правой стене: хромовая рамка, колпачок `name` (на него жмут) и значок из клеточек.
     Строки `art` идут сверху вниз, '#' — закрашенная клеточка; на экране «право» — это -Y."""
     rows, cols = len(art), len(art[0])
@@ -647,7 +603,7 @@ def wall_key(name, y, z, cap, ink, art, size=0.13):
                 (HX - 0.052, y + (cols / 2 - (c + e) / 2) * px, z + (rows / 2 - r - 0.5) * px), ink)
             c = e
 
-wall_key('hatch_reroll', -1.12, 1.37, 'suit_y', 'ink', (
+wall_key('hatch_reroll', OY + 0.21, KEY_Z, 'suit_y', 'ink', (
     '..#......',
     '.##......',
     '########.',
@@ -657,7 +613,7 @@ wall_key('hatch_reroll', -1.12, 1.37, 'suit_y', 'ink', (
     '.########',
     '......##.',
     '......#..'))
-wall_key('hatch_bell', -1.12, 1.17, 'suit_g', 'paper', (
+wall_key('hatch_bell', OY - 0.21, KEY_Z, 'suit_g', 'paper', (
     '........#',
     '.......##',
     '......###',
@@ -704,12 +660,12 @@ light('L_fill', 'POINT', (0, -0.9, 2.3), (0.6, 0.7, 1.0), 2.2, shadow_soft_size=
 # лампочка над окошком завхоза (в игре включается, когда он открыт)
 light('L_shop', 'POINT', (HX - 0.12, -0.5, 1.9), (1.0, 0.70, 0.34), 5, shadow_soft_size=0.05)
 # свет на товар в нише: висит перед окошком, включается вместе с лампочкой
-light('L_shelf', 'POINT', (HX - 0.34, -0.5, 1.36), (1.0, 0.80, 0.55), 3.2, shadow_soft_size=0.05)
-# зелёная настольная лампа в дальнем левом углу и отсвет ламп правого шкафа: два пятна цвета в темноте
-light('L_green', 'POINT', (GLX + 0.17, GLY - 0.07, DZ + 0.24), (0.70, 1.0, 0.58), 2.4, shadow_soft_size=0.08)
-light('L_racks', 'POINT', (1.02, 0.72, 1.32), (1.0, 0.42, 0.18), 1.6, shadow_soft_size=0.2)
+light('L_shelf', 'POINT', (HX - 0.42, -0.5, 1.20), (1.0, 0.80, 0.55), 4.2, shadow_soft_size=0.05)
+# зелёная лампа на левой стойке и отсвет ламп правого шкафа: два пятна цвета в темноте
+light('L_green', 'POINT', (GLX, GLY - 0.10, PTOP + 0.11), (0.70, 1.0, 0.58), 2.0, shadow_soft_size=0.06)
+light('L_racks', 'POINT', (0.80, 0.86, 1.46), (1.0, 0.42, 0.18), 1.6, shadow_soft_size=0.2)
 # свет «у вас в руках»: включается, когда вы перебираете колоду у окошка
-light('L_hand', 'POINT', (0.44, -0.60, 1.52), (1.0, 0.90, 0.75), 3.5, shadow_soft_size=0.1)
+light('L_hand', 'POINT', (HX - 0.82, OY, 1.44), (1.0, 0.90, 0.75), 3.5, shadow_soft_size=0.1)
 
 world = bpy.data.worlds.new('dark')
 world.use_nodes = True
@@ -717,7 +673,8 @@ world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.003, 0.00
 scene.world = world
 
 # ── камеры ──────────────────────────────────────────────────────────────────
-def camera(name, loc, target, lens=22):
+LENS = 18 / math.tan(math.radians(40))             # 80° по высоте: в вертикальном кадре плёнка 36 мм — это высота
+def camera(name, loc, target, lens=LENS):
     d = bpy.data.cameras.new(name)
     d.lens, d.clip_start = lens, 0.05
     o = bpy.data.objects.new(name, d)
@@ -726,8 +683,8 @@ def camera(name, loc, target, lens=22):
     RIG.objects.link(o)
     return o
 
-cam_main = camera('Cam_console', (0, -0.93, 1.90), (0, 0.10, 0.93))      # нависает над столом
-cam_shop = camera('Cam_shop', (0.52, -0.60, 1.34), (HX, -0.60, 1.33))
+cam_main = camera('Cam_console', (0, -0.85, 1.62), (0, 0.20, 0.79))      # нависает над столом
+cam_shop = camera('Cam_shop', (HX - 1.10, OY, 1.36), (HX, OY, 1.07))      # окошко сверху, клавиши под прилавком, низ кадра — под бумаги
 scene.camera = cam_main
 
 # ── рендер ──────────────────────────────────────────────────────────────────
@@ -737,7 +694,7 @@ for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
         break
     except TypeError:
         pass
-scene.render.resolution_x, scene.render.resolution_y = 320, 240
+scene.render.resolution_x, scene.render.resolution_y = 240, 426
 scene.render.resolution_percentage = 100
 scene.render.filter_size = 0.5
 scene.view_settings.view_transform = 'Standard'
@@ -897,9 +854,9 @@ for cam, stem, shop_on in ((cam_main, 'preview_room', False), (cam_shop, 'previe
         o.hide_render = not shop_on
     for o in HAND_SAMPLES + TABLE_SAMPLES:
         o.hide_render = shop_on
-    scene.render.filepath = os.path.join(os.environ.get('LOOK_OUT', OUT) if LOOK else OUT, f'{stem}_{LOOK}_320.png' if LOOK else stem + '_320.png')
+    scene.render.filepath = os.path.join(os.environ.get('LOOK_OUT', OUT) if LOOK else OUT, f'{stem}_{LOOK}_240.png' if LOOK else stem + '_240.png')
     bpy.ops.render.render(write_still=True)
-    upscale3(scene.render.filepath, scene.render.filepath.replace('_320.png', '_x3.png'))
+    upscale3(scene.render.filepath, scene.render.filepath.replace('_240.png', '_x3.png'))
 if LOOK:
     raise SystemExit(0)
 scene.camera = cam_main

@@ -1,6 +1,6 @@
 /**
- * English. The game font is capitals only; one line on screen holds 53 characters, a line of a tag 27
- * (longer ones wrap by themselves). A tag's hint is written as one line: what stands before the first
+ * English. The game font is capitals only. The screen is narrow, 240 pixels: a line on it holds 38 characters,
+ * a line of a tag 27, a line of the order 34 (what is said and the tags wrap by themselves, the order is broken by hand). A tag's hint is written as one line: what stands before the first
  * colon or full stop is its title, if that is no longer than 22 characters.
  */
 export const en = {
@@ -35,6 +35,8 @@ export const en = {
   'prog.ledger': 'LEDGER', 'prog.audit': 'AUDIT', 'prog.crunch': 'CRUNCH', 'prog.service': 'MAINTENANCE',
   'prog.optimizer': 'OPTIMIZER', 'prog.inspection': 'INSPECTION', 'prog.layoffs': 'LAYOFFS',
   'prog.stocktake': 'STOCKTAKE', 'prog.deadline': 'DEADLINE', 'prog.committee': 'COMMITTEE',
+  // on the plate over a door a long name takes two lines («|» starts a new one)
+  'sign.service': 'MAINTE-|NANCE', 'sign.optimizer': 'OPTIMIZER', 'sign.layoffs': 'LAYOFFS', 'sign.stocktake': 'STOCKTAKE', 'sign.deadline': 'DEADLINE',
   // the corridor between two shifts
   'say.hall': 'A PROGRAM OF ITS OWN BEHIND EVERY DOOR. PICK A ROOM.',
   'say.hallLast': 'ONE ROOM IS OPEN. THE COMMISSION IS WAITING.',
@@ -44,6 +46,9 @@ export const en = {
   'do.enter': 'WALK IN',
   'route.unknown': 'NO ROOM YET',
   'route.unknownText': 'YOU PICK THE PROGRAM OF THIS SHIFT IN THE CORRIDOR',
+  // under a finger a stand reads out whole: the shifts of the quarter in a list, the modules in a list
+  'route.title': 'ROUTE OF THE QUARTER', 'route.won': 'DONE', 'route.lost': 'LOST', 'route.now': 'NOW', 'route.ahead': 'NO ROOM YET',
+  'mods.title': 'MODULES',
   'trait.armor': '+2 SHIELD EVERY TURN',
   'trait.triple': 'THREE CARDS A TURN',
   'trait.regen': 'RESTORES 2 EVERY TURN',
@@ -81,7 +86,7 @@ export const en = {
   'perk.legacy': 'HAND-ME-DOWN',    'perk.legacy.desc': 'A QUARTER STARTS WITH ONE RANDOM MODULE ON THE DESK, BEFORE THE HATCH EVER OPENS.',
 
   // the room: status line and labels
-  'status.quarter': 'Q{0}', 'status.shift': 'SHIFT {0}/{1}', 'status.discards': 'DISCARDS {0}', 'status.talons': 'COUPONS {0}',
+  'status.quarter': 'Q{0}', 'status.shift': 'SHIFT {0}/{1}', 'status.talons': 'COUPONS {0}',
   'status.trait': '«{0}»: {1}',
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
   'note.amp': '+{0} CLOCK', 'note.breach': 'NO SHIELD', 'note.dodge': 'IT MISSES', 'note.self': '-{0} YOU',
@@ -104,7 +109,8 @@ export const en = {
   'say.prizeRare': 'OFF THE BOOKS: {0}. IT IS YOURS.',
   'say.prizeTaken': 'INTO THE DECK: {0}.',
   'prize.take': 'TO THE DECK',
-  'say.deck': 'YOUR DECK: {0} CARDS. PRESS ELSEWHERE TO PUT IT AWAY.',
+  'say.deck': 'YOUR DECK: {0} CARDS.',
+  'deck.close': 'PUT AWAY',
   'end.passed': 'COMMITTEE PASSED. QUARTER {0} IS NEXT.',
   'end.fired': 'LAST REPRIMAND. THE MACHINE REPLACES YOU.',
   'end.failed': 'COMMITTEE NOT PASSED. SAME QUARTER AGAIN.',
@@ -113,15 +119,16 @@ export const en = {
   // the order on the clipboard: why you are here and how a turn goes. «|» is a new line, «||» a gap
   'order.title': 'ORDER 3-K',
   'order.sub': 'TO THE THIRD SHIFT OPERATOR',
-  'order.text': 'THIS QUARTER TAKE {0} PROGRAMS OFF THE|MACHINE: ONE A SHIFT, LAST THE COMMITTEE.||'
-    + '1. THE MACHINE LAYS ITS CARDS ON THE TRAY.|2. YOU LAY YOURS ON THE TABLE, THEN «RUN».|'
-    + '3. CARDS PLAY IN ORDER, LEFT TO RIGHT.|4. IT ALL ADDS UP: ALL STRIKES LESS ALL|   SHIELD.|'
-    + '5. UNWANTED CARDS: TABLE, THEN «DISCARD».||'
-    + 'ITS RESERVE AT ZERO - THE PROGRAM IS OFF.|YOURS AT ZERO - A REPRIMAND.|'
-    + '{1} REPRIMANDS - DISMISSAL, QUARTER AGAIN.||'
-    + 'CARDS AND MODULES LAST ONE QUARTER.|SENIORITY AND PERKS ARE YOURS TO KEEP.',
+  'order.text': 'THIS QUARTER TAKE {0} PROGRAMS OFF|THE MACHINE, ONE A SHIFT. THE LAST|ONE IS THE COMMITTEE.||'
+    + '1. IT LAYS ITS CARDS ON THE TRAY.|2. LAY YOURS ON THE TABLE, «RUN».|'
+    + '3. CARDS PLAY LEFT TO RIGHT.|4. IT ALL ADDS UP: ALL YOUR STRIKE|   LESS ALL ITS SHIELD.|'
+    + '5. UNWANTED - TABLE AND «DISCARD».|{2}||'
+    + 'ITS RESERVE AT ZERO - PROGRAM OFF.|YOURS AT ZERO - A REPRIMAND.|'
+    + '{1} REPRIMANDS - DISMISSAL,|THE QUARTER STARTS AGAIN.||'
+    + 'CARDS AND MODULES LAST A QUARTER.|SENIORITY AND PERKS YOU KEEP.',
   'order.now': 'REPRIMANDS SO FAR: {0} OF {1}.',
   'order.sign': 'DIRECTOR',
+  'order.touch': '6. HOLD A CARD TO READ IT.', 'order.mouse': '6. POINT AT A CARD TO READ IT.',
   'order.foot': 'PRESS TO GET TO WORK',
 
   // supply hatch
@@ -151,7 +158,9 @@ export const en = {
   'hint.reader': 'READER: PLAYED CARDS GO IN HERE. THEY COME BACK WHEN THE DECK RUNS OUT',
   'hint.reprimands': 'REPRIMANDS: THE ORDER IS HERE TOO - WHAT IS ASKED OF YOU',
   'hint.mouth': 'LOUDSPEAKER. THE MACHINE TALKS THROUGH IT',
-  'hint.talons': 'COUPONS: THEY BUY THINGS AT SUPPLY AFTER A SHIFT',
+  'hint.touch': 'TAP A CARD TO PLAY IT, HOLD IT TO READ IT',
+  // the words on the button and on the key
+  'cap.start': 'RUN', 'cap.discard': 'DISCARD',
   'hint.modEmpty': 'EMPTY SLOT: A MODULE FROM SUPPLY GOES HERE',
   'hint.tray': 'ITS TRAY: WHAT THE MACHINE PLAYS THIS TURN',
   'hint.slot': 'PLACE {0}: CARDS PLAY LEFT TO RIGHT',
@@ -160,7 +169,7 @@ export const en = {
   // the bottom of a tag: whose card it is and what a press will do
   'foot.foe': 'ITS MOVE', 'foot.have': 'IN YOUR DECK: {0}', 'foot.new': 'NEW TO YOUR DECK', 'foot.missed': 'THE MACHINE KEEPS IT',
   'foot.used': 'ALREADY PLAYED THIS SHIFT',
-  'tip.click': 'CLICK - {0}', 'tip.tap': 'AGAIN - {0}',
+  'tip.click': 'CLICK - {0}', 'tip.tap': 'TAP - {0}',
   'do.play': 'ONTO THE TABLE', 'do.back': 'BACK TO YOUR HAND', 'do.launch': 'PLAY THE TURN', 'do.discard': 'SWAP THE CARDS',
   'do.buy': 'BUY FOR {0}', 'do.pick': 'TAKE THIS ONE', 'do.reroll': 'SWAP FOR {0}', 'do.close': 'CLOSE',
   'do.scrap': 'PICK A CARD FOR {0}', 'do.mark': 'PULL IT OUT', 'do.order': 'READ THE ORDER', 'do.deck': 'SPREAD THE DECK',
@@ -174,16 +183,10 @@ export const en = {
 
   // the room: things that just stand there
   'prop.lamp': 'THE LAMP. WORKS LONGER HOURS THAN ANYONE',
-  'prop.phone': 'DIRECT LINE. IT ONLY RINGS FROM THERE TO HERE',
   'prop.tea': 'TEA. WENT COLD LAST QUARTER',
   'prop.ashtray': 'NO SMOKING. THE ASHTRAY IS ON THE INVENTORY',
-  'prop.pennant': 'PENNANT «BEST SHIFT». AWARDED TO THE MACHINE',
-  'prop.carafe': 'CARAFE. WATER CHANGED UNDER THE LAST DIRECTOR',
-  'prop.abacus': 'ABACUS. BACKUP COMPUTER IN CASE OF AN AUDIT',
   'prop.ficus': 'FICUS. THE ONLY ONE HERE WHO IS GROWING',
   'prop.rack': 'TAPE STORE. REMEMBERS ALL YOUR MISTAKES',
-  'prop.plan': 'PLAN CHART. OVERFULFILLED. WITHOUT YOU',
-  'prop.fuse': 'FUSE BOX. HANDS OFF OR YOU ARE FIRED',
 
   // main menu
   'title': 'THE THIRD SHIFT',
@@ -194,8 +197,8 @@ export const en = {
   'perks.max': 'MAX',
   'perks.aboutTitle': 'PERKS',
   'perks.about': 'SENIORITY COMES WITH EVERY SHIFT YOU WIN AND WITH THE COMMITTEE. WHATEVER YOU GET HERE STAYS WITH YOU FOR GOOD.',
-  'perks.hover': 'POINT AT A LINE TO SEE WHAT IT GIVES',
-  'perks.touch': 'TOUCH A LINE TO SEE WHAT IT GIVES',
+  'perks.hover': 'POINT AT A LINE: WHAT IT GIVES',
+  'perks.touch': 'TOUCH A LINE: WHAT IT GIVES',
   'perks.level': 'LEVEL {0} OF {1}',
   'perks.now': 'NOW: {0}. THEN: {1}.',
   'perks.nowMax': 'NOW: {0}. THAT IS THE LIMIT.',

@@ -1,0 +1,171 @@
+// Frames of the game without a browser: `node tools/shot.mjs <folder> [name…]` from the game folder.
+// The real scenes run against the software WebGL of tools/soft.mjs, a robot plays up to the moment that
+// is wanted, and the frame is written out as a PNG, twice its size. With no names every frame is made.
+import { readFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { softScreen } from './soft.mjs';
+
+globalThis.fetch = async url => {
+  const data = readFileSync(url);
+  return { ok: true, status: 200, text: async () => data.toString('utf8'), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) };
+};
+const store = new Map();
+globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+
+const { W, H }      = await import('../src/gfx/Renderer.js');
+const { Scene3D }   = await import('../src/gfx/Scene3D.js');
+const { loadGlb }   = await import('../src/gfx/Gltf.js');
+const { RoomScene } = await import('../src/scenes/RoomScene.js');
+const { YardScene } = await import('../src/scenes/YardScene.js');
+const { mat4 }      = await import('../src/math/m4.js');
+const { CARD_W }    = await import('../src/game/CardMesh.js');
+const { setLang }   = await import('../src/i18n/I18n.js');
+
+const [out = '.', ...only] = process.argv.slice(2);
+mkdirSync(out, { recursive: true });
+const screen = softScreen(W, H);
+await Scene3D.init(screen.gl);
+const assets = { room: await loadGlb('art/room.glb'), hall: await loadGlb('art/hall.glb'), yard: await loadGlb('art/yard.glb') };
+const KEY = 'tiny-third-shift/save-v1', U = CARD_W / 15;
+
+let s3 = null, corridor = null;
+const updateWorld = Scene3D.prototype.updateWorld;
+Scene3D.prototype.updateWorld = function () { if (this.has('door_0')) corridor = this; else s3 = this; return updateWorld.call(this); };
+
+/** A scene with a robot's pointer on it. */
+function open(Scene, debug = {}, { save = { runs: 1 }, arg } = {}) {
+  store.clear();
+  if (save) store.set(KEY, JSON.stringify(save));
+  let clicks = [], keys = 0;
+  const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, looking: false, consumeClick() { clicks = []; }, consumeKey() { return keys-- > 0; },
+                    takeClicks() { const c = clicks; clicks = []; return c; } };
+  const ctx = { renderer: screen, pointer, assets, debug: { foeHp: 0, hp: 0, shift: 0, seniority: 0, trait: '', deck: '', shop: false, prog: '', ...debug },
+                sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto() {} };
+  const scene = new Scene(ctx, arg);
+  scene.init();
+  const g = {
+    scene, pointer,
+    /** Time goes by; then a frame is gone through without drawing it, so that the cameras are where the scene has them. */
+    step(sec) { for (let i = 0; i < Math.round(sec * 60); i++) scene.update(1 / 60); screen.dry = true; scene.render(screen); screen.dry = false; },
+    get s3() { return s3; }, get hall() { return corridor; },
+    px(p, of = s3) { const m = of.viewProj, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+                     return [Math.round(((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * 0.5 + 0.5) * W), Math.round((0.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * 0.5) * H)]; },
+    onCard(node, x = 7.5, y = 10.5) { return g.px(mat4.transformPoint(node.world, [(x - 7.5) * U, 0, (y - 10.5) * U])); },
+    at(name, of = s3) { const n = of.node(name), a = n.aabb, mid = a ? [0, 1, 2].map(i => (a.min[i] + a.max[i]) / 2) : [0, 0, 0]; return g.px(mat4.transformPoint(n.world, mid), of); },
+    hover([x, y]) { Object.assign(pointer, { touch: false, down: false, looking: false, inside: true, x, y }); },
+    away() { Object.assign(pointer, { touch: false, down: false, looking: false, inside: false }); },
+    click([x, y], wait = 0.5) { pointer.touch = false; clicks.push({ x, y, touch: false }); g.step(wait); },
+    /** A finger: down, then up `held` seconds later; it stays where it was. A long one is a look, not a press. */
+    tap([x, y], wait = 0.5, held = 0.1) { Object.assign(pointer, { touch: true, inside: true, down: false, looking: false, x, y }); clicks.push({ x, y, touch: true, held, moved: 0 }); g.step(wait); },
+    /** A finger put down and kept there: it is reading. */
+    press([x, y], wait = 0.5) { Object.assign(pointer, { touch: true, inside: true, down: true, looking: true, x, y }); g.step(wait); },
+    cards() { return s3.nodesWith('card_').filter(n => n.visible); },
+    held() { return g.cards().filter(n => n.tint[3] > 0.5).sort((a, b) => a.t[0] - b.t[0]); },
+    placed() { return g.cards().filter(n => n.tint[3] <= 0.5).sort((a, b) => a.t[0] - b.t[0]); },
+    prizes() { return s3.nodesWith('prize_').filter(n => n.visible).sort((a, b) => a.t[0] - b.t[0]); },
+    shot(name) { scene.update(1 / 60); scene.render(screen); screen.png(join(out, name + '.png'), 2); console.log('wrote', name); },
+  };
+  return g;
+}
+
+const FRAMES = {
+  /** The table as a turn begins. */
+  table() {
+    const g = open(RoomScene);
+    g.step(3.5);
+    g.shot('table');
+  },
+  /** Two cards tapped onto the table, then a finger kept on a third: its tag is out. */
+  played() {
+    const g = open(RoomScene);
+    g.step(3.5);
+    g.tap(g.onCard(g.held()[0], 7.5, 4));
+    g.tap(g.onCard(g.held()[0], 7.5, 4));
+    g.shot('played');
+    g.press(g.onCard(g.held()[1], 7.5, 4));
+    g.shot('peek');
+  },
+  /** The two stands read out whole under a finger; the key and the displays have tags too. */
+  stands() {
+    const g = open(RoomScene, {}, { save: { runs: 1, perks: { legacy: 1 } } });
+    g.step(3.5);
+    g.tap(g.at('route_plate'));
+    g.shot('route');
+    g.tap(g.at('toggle_plate'));
+    g.shot('mods');
+    g.press(g.at('key_7'));
+    g.shot('key');
+    g.tap(g.at('tablo_dout_window'));
+    g.shot('forecast');
+  },
+  /** A first night: the order comes up before anything else. */
+  order() {
+    const g = open(RoomScene, {}, { save: null });
+    g.pointer.touch = true;
+    g.step(1.5);
+    g.shot('order');
+  },
+  /** The stack tapped: the whole deck to look through. */
+  deck() {
+    const g = open(RoomScene);
+    g.step(3.5);
+    g.tap(g.at('deck'));
+    g.step(0.5);
+    g.shot('deck');
+  },
+  /** The hatch: as it opens, a card pointed at (its slip and stub), the deck fanned out for a write-off. */
+  shop() {
+    const g = open(RoomScene, { shop: true });
+    g.step(3);
+    g.shot('shop');
+    const offers = g.s3.nodesWith('offer_').filter(n => n.visible);
+    g.tap(g.px(offers[0].t));
+    g.shot('shop_ask');
+    g.tap(g.px(offers[3].t));
+    g.tap(g.px(offers[3].t));
+    g.step(0.6);
+    g.shot('scrap');
+    const pile = g.s3.nodesWith('pile_');
+    g.tap(g.px(pile[3].t));
+    g.shot('scrap_marked');
+  },
+  /** The prize: three cards face down, then the one picked held up beside its slip. */
+  prize() {
+    const g = open(RoomScene, { prize: true });
+    g.step(1.5);
+    g.shot('prize');
+    g.tap(g.onCard(g.prizes()[1]));
+    g.step(1.5);
+    g.shot('taken');
+  },
+  /** The corridor: three doors, one pointed at. */
+  hall() {
+    const g = open(RoomScene, { hall: true });
+    g.step(1.5);
+    g.shot('hall');
+    g.tap(g.at('door_1_leaf', g.hall));
+    g.shot('hall_ask');
+  },
+  /** The yard: the menu, and the personnel office. */
+  menu() {
+    const g = open(YardScene, {}, { save: { runs: 2, seniority: 40 } });
+    g.step(1);
+    g.shot('menu');
+    const p = open(YardScene, {}, { save: { runs: 2, seniority: 40 }, arg: 'perks' });
+    p.step(1);
+    p.shot('perks');
+    p.tap([120, 26 + 24 * 2 + 10]);          // a finger on the third row picks it: its slip, and the stub that takes it
+    p.shot('perk_picked');
+    p.tap([120, 26 + 24 * 6 + 10]);          // one beyond your means
+    p.shot('perk_poor');
+    const st = open(YardScene, {}, { save: { runs: 2, seniority: 40 }, arg: 'settings' });
+    st.step(1);
+    st.shot('settings');
+  },
+};
+
+for (const [name, make] of Object.entries(FRAMES)) {
+  if (only.length && !only.includes(name)) continue;
+  setLang('ru');
+  try { make(); } catch (e) { console.log('FAIL', name, e.stack); process.exitCode = 1; }
+}

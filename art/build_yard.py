@@ -4,7 +4,7 @@
 ели по сторонам от входа, справа за корпусом — высотный. Жилого двора (качели, балконы, подъезд) здесь нет.
 
 Запуск:  blender --background --python build_yard.py
-Создаёт рядом: yard.blend, yard.glb, preview_320.png, preview_x3.png
+Создаёт рядом: yard.blend, yard.glb, preview_240.png, preview_x3.png (кадр вертикальный, 240 x 426)
 
 Единицы — метры, Z вверх. Все материалы — плоский цвет без текстур,
 чтобы сцена без потерь уезжала в glTF и в низкополигональный WebGL-рендер.
@@ -566,28 +566,28 @@ scene.world = world
 
 # ── камера: взгляд человека, идущего по тропинке ко входу ───────────────────
 cam_d = bpy.data.cameras.new('Camera')
-cam_d.lens = 24
+cam_d.lens = 24                                 # в вертикальном кадре плёнка 36 мм — это высота: 74° по вертикали
 cam = bpy.data.objects.new('Camera', cam_d)
-cam.location = (2.2, -6.0, 1.6)
-target = Vector((0.3, 8.0, 3.7))
+cam.location = (1.7, -4.4, 1.6)
+target = Vector((0.2, 8.0, 4.6))                # корпус с вывеской — в верхней половине, снег под кнопки меню — в нижней
 cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
 RIG.objects.link(cam)
 scene.camera = cam
 
-# ── рендер: 320x240, как backbuffer шаблона ─────────────────────────────────
+# ── рендер: 240x426, как backbuffer игры ─────────────────────────────────────
 for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
     try:
         scene.render.engine = eng
         break
     except TypeError:
         pass
-scene.render.resolution_x, scene.render.resolution_y = 320, 240
+scene.render.resolution_x, scene.render.resolution_y = 240, 426
 scene.render.resolution_percentage = 100
 scene.render.filter_size = 0.5
 scene.view_settings.view_transform = 'Standard'
 scene.view_settings.look = 'None'
 scene.render.image_settings.file_format = 'PNG'
-scene.render.filepath = os.path.join(OUT, 'preview_320.png')
+scene.render.filepath = os.path.join(OUT, 'preview_240.png')
 
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'yard.blend'))
 bpy.ops.render.render(write_still=True)

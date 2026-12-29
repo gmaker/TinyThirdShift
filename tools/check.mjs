@@ -1,6 +1,8 @@
 // Checks that need no browser: run with `node tools/check.mjs` from the game folder.
-//  1. every text key used in the code exists in both dictionaries, and the dictionaries match; a line fits the screen,
-//     a tag's text fits its tag, the order fits its sheet
+// The screen stands upright, 240 x 426, and is played with a finger as well as with a mouse.
+//  1. every text key used in the code exists in both dictionaries, and the dictionaries match; what is said
+//     under the status bar takes two lines of the screen at most, a tag's text fits its tag, the order fits its
+//     sheet, a word on a stub fits the stub, the status bar holds the biggest numbers
 //  2. every scene object the code asks for by name exists in art/room.glb; the corridor (art/hall.glb) has its
 //     doors, signs, lamps and cameras; every program has a room of its own look and no two doors are painted alike
 //  3. the supply cabinet: goods stand upright facing the camera; the fanned deck faces you and fits the frame
@@ -9,7 +11,9 @@
 //     only the first shift is a walk, the ones that wear you down come later; between two shifts there are
 //     three doors, never a program already met, and a program passed by is stronger when it turns up again
 //  5. the table as the player sees it: the hand is in the frame and every card of it can be told apart,
-//     the places for cards, the machine's tray and the instruments are on screen and the hand covers none of them
+//     the places for cards, the machine's tray and the instruments are on screen and the hand covers none of them;
+//     whatever a finger presses is big enough for one; the slips and the stubs lie on the screen clear of each other
+//  6. a finger: a quick touch presses, one kept down or drawn aside only reads
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { quat, mat4 } from '../src/math/m4.js';
@@ -21,12 +25,17 @@ import {
   shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
 } from '../src/game/Rules.js';
 import { LOOKS, lookOf } from '../src/game/Looks.js';
-import { ICON, cardGeom, handPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
+import { ICON, cardGeom, handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
 import { Tip, tipOf, wrap, WRAP, slipWrap } from '../src/gfx/Tip.js';
-import { perkSlip, PERK_SLIP } from '../src/scenes/YardScene.js';
-import { PRIZE_SLIP } from '../src/scenes/RoomScene.js';
+import { perkSlip, PERK_SLIP, PERK_STUB, ROW_Y, ROW_H } from '../src/scenes/YardScene.js';
+import { PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_STUB, LINE_MAX } from '../src/scenes/RoomScene.js';
 import { FontRu } from '../src/gfx/FontRu.js';
-import { W as SCREEN_W } from '../src/gfx/Renderer.js';
+import { W as SCREEN_W, H as SCREEN_H } from '../src/gfx/Renderer.js';
+import { wasLook, LOOK_HOLD, LOOK_MOVE } from '../src/input/Pointer.js';
+import { SCRAP_PRICE } from '../src/game/Rules.js';
+
+/** A finger needs this many pixels of a thing to press it. */
+const FINGER = 30;
 
 let failed = 0;
 const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); } };
@@ -44,9 +53,15 @@ for (const p of PERKS) { keys.add('perk.' + p.id); keys.add(`perk.${p.id}.desc`)
 for (const k of keys) if (!k.endsWith('.')) { ok(k in ru, `ru has no "${k}"`); ok(k in en, `en has no "${k}"`); }
 for (const k of Object.keys(ru)) ok(k in en, `en lacks "${k}"`);
 for (const k of Object.keys(en)) ok(k in ru, `ru lacks "${k}"`);
-// A line drawn across the screen holds 53 characters. What goes on a tag is wrapped there instead: no word
-// of it may be longer than a tag's line, it takes three lines at most, and the tag is narrower than the screen.
-const ON_TAG = /^(hint|prop|calc|text|foot|do|tip)\.|^mod\.[a-z0-9]+\.desc$/, ORDER_LINE = 42;
+// A line drawn across the upright screen holds LINE_MAX characters; what is said under the status bar is
+// broken into lines there, and may take two of them — a third would lie on the machine's face. What goes on
+// a tag is wrapped there instead: no word of it may be longer than a tag's line, it takes three lines at most,
+// and the tag is narrower than the screen.
+const ON_TAG = /^(hint|prop|calc|text|foot|do|tip)\.|^mod\.[a-z0-9]+\.desc$/, ORDER_LINE = 34, SAID = 2;
+const saidFits = (name, what, line) => {
+  const lines = wrap(line, LINE_MAX);
+  ok(lines.length <= SAID && lines.every(l => l.length <= LINE_MAX), `${name} ${what}: "${line}" takes ${lines.length} lines of the screen`);
+};
 const ON_SLIP = /^perk\.[a-z]+\.desc$|^perks\.(about|now|nowMax)$/;          // the slip in the personnel office: tested with the perks below
 const tagFits = (name, k, line) => {
   const tip = tipOf(line.replace(/\{\d\}/g, '12')), lines = wrap(tip.text ?? '');
@@ -55,11 +70,22 @@ const tagFits = (name, k, line) => {
   ok(Tip.measure(tip).w <= SCREEN_W - 6, `${name} "${k}": the tag is wider than the screen`);
 };
 for (const [name, d] of [['ru', ru], ['en', en]]) for (const k in d) {
-  if (k === 'order.text') { for (const l of d[k].split('|')) ok(l.length <= ORDER_LINE, `${name} order: "${l}" is ${l.length} chars`); continue; }
-  if (ON_TAG.test(k)) { tagFits(name, k, d[k]); continue; }
+  if (k === 'order.text') {
+    for (const how of ['order.touch', 'order.mouse']) for (const l of d[k].replace('{0}', SHIFTS).replace('{1}', 4).replace('{2}', d[how]).split('|')) ok(l.length <= ORDER_LINE, `${name} order: "${l}" is ${l.length} chars`);
+    continue;
+  }
+  if (k.startsWith('sign.')) continue;                                       // a door's plate: tested with the corridor below
+  if (ON_TAG.test(k) && k !== 'hint.touch') { tagFits(name, k, d[k]); continue; }
   if (ON_SLIP.test(k)) continue;
-  ok(d[k].length <= 53, `${name} "${k}" is ${d[k].length} chars`);
+  saidFits(name, `"${k}"`, d[k]);
 }
+// the status bar: where you are on the left, your coupons on the right, with the biggest numbers there can be
+for (const lang of ['ru', 'en']) {
+  setLang(lang);
+  const where = [t('status.quarter', 99), t('status.shift', 8, 8), t('status.hall')].join('  '), purse = t('status.talons', 999);
+  ok(3 + FontRu.measure(where) + 8 + FontRu.measure(purse) + 3 <= SCREEN_W, `${lang}: the status bar does not hold "${where}" and "${purse}"`);
+}
+setLang('ru');
 console.log(`texts: ${keys.size} keys used, ${Object.keys(ru).length} in each dictionary`);
 
 // 2 ── scene objects
@@ -141,16 +167,43 @@ console.log(`scene: ${asked.size} objects, ${lights.size} lights, ${mats.size} m
 // 3 ── the supply cabinet
 const pose = name => ({ t: nodes.get(name).translation ?? [0, 0, 0], r: nodes.get(name).rotation ?? [0, 0, 0, 1] });
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-/** A camera of the scene: its pose and how a world point lands on the 320 x 240 screen. */
-const view = name => {
-  const cam = pose(name), yfov = gltf.cameras[nodes.get(name).camera].perspective.yfov, tanV = Math.tan(yfov / 2), tanH = tanV * 4 / 3;
-  const fwd = quat.rotate(cam.r, [0, 0, -1]), right = quat.rotate(cam.r, [1, 0, 0]), up = quat.rotate(cam.r, [0, 1, 0]);
-  const onScreen = p => {
-    const d = p.map((v, a) => v - cam.t[a]), z = dot(d, fwd);
-    return { x: dot(d, right) / (z * tanH), y: dot(d, up) / (z * tanV), z };
+/** Half the screen, in pixels: where a camera looks. */
+const CX = SCREEN_W / 2, CY = SCREEN_H / 2;
+/**
+ * A scene read from a glb, as the checks look at it: where its nodes are, and where they land on the screen.
+ * @param {object} doc  the JSON of the glb
+ */
+const stage = doc => {
+  const by = new Map(doc.nodes.map(n => [n.name, n])), above = new Map();
+  doc.nodes.forEach(p => (p.children ?? []).forEach(c => above.set(doc.nodes[c], p)));
+  /** The world matrix of a node: its own pose under those of everything it hangs on. */
+  const worldOf = name => {
+    let m = mat4.create();
+    const chain = [];
+    for (let q = by.get(name); q; q = above.get(q)) chain.unshift(q);
+    for (const q of chain) m = mat4.multiply(mat4.create(), m, mat4.fromTRS(mat4.create(), q.translation ?? [0, 0, 0], q.rotation ?? [0, 0, 0, 1], q.scale ?? [1, 1, 1]));
+    return m;
   };
-  return { cam: { pos: cam.t, rot: cam.r }, fwd, right, up, tanV, tanH, onScreen, px: p => { const e = onScreen(p); return [e.x * 160 + 160, 120 - e.y * 120]; } };
+  /** A camera of the scene: its pose and how a world point lands on the upright screen. */
+  const view = name => {
+    const n = by.get(name), cam = { t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1] };
+    const tanV = Math.tan(doc.cameras[n.camera].perspective.yfov / 2), tanH = tanV * SCREEN_W / SCREEN_H;
+    const fwd = quat.rotate(cam.r, [0, 0, -1]), right = quat.rotate(cam.r, [1, 0, 0]), up = quat.rotate(cam.r, [0, 1, 0]);
+    const onScreen = p => {
+      const d = p.map((v, a) => v - cam.t[a]), z = dot(d, fwd);
+      return { x: dot(d, right) / (z * tanH), y: dot(d, up) / (z * tanV), z };
+    };
+    return { cam: { pos: cam.t, rot: cam.r }, fwd, right, up, tanV, tanH, onScreen, px: p => { const e = onScreen(p); return [e.x * CX + CX, CY - e.y * CY]; } };
+  };
+  /** What a node takes up on the screen of camera `v`: the box round the corners of its mesh. */
+  const screenBox = (v, name) => {
+    const m = worldOf(name), at = doc.accessors[doc.meshes[by.get(name).mesh].primitives[0].attributes.POSITION], pts = [];
+    for (const x of [at.min[0], at.max[0]]) for (const y of [at.min[1], at.max[1]]) for (const z of [at.min[2], at.max[2]]) pts.push(v.px(mat4.transformPoint(m, [x, y, z])));
+    return { x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) };
+  };
+  return { by, worldOf, view, screenBox };
 };
+const { worldOf, view, screenBox } = stage(gltf);
 const shop = view('Cam_shop');
 for (let k = 0; k < 4; k++) {
   const s = pose(`shelf_slot_${k}`), e = shop.onScreen(s.t);
@@ -158,33 +211,43 @@ for (let k = 0; k < 4; k++) {
   ok(dot(quat.rotate(s.r, [0, 1, 0]), shop.fwd) < -0.9, `cell ${k}: goods do not face the camera`);
   ok(dot(quat.rotate(s.r, [1, 0, 0]), shop.right) > 0.95, `cell ${k}: goods are mirrored`);
   ok(Math.abs(e.x) < 0.85 && Math.abs(e.y) < 0.85, `cell ${k} is off screen (${e.x.toFixed(2)}, ${e.y.toFixed(2)})`);
-  console.log(`cell ${k}: screen ${(e.x * 160 + 160).toFixed(0)}, ${(120 - e.y * 120).toFixed(0)} px`);
+  ok(shop.px(s.t)[1] < ASK_SLIP.y - 30, `cell ${k} is where the slip of the thing picked lies`);
+  console.log(`cell ${k}: screen ${shop.px(s.t).map(v => v.toFixed(0)).join(', ')} px`);
 }
-// the two keys beside the hatch: a picture on each, big enough for a finger, one clear of the other
+// the two keys under the counter: a picture on each, big enough for a finger, one clear of the other, and both
+// above the slip that says what the thing picked is
 const wallKeys = ['hatch_reroll', 'hatch_bell'].map(name => {
-  const at = pose(name).t, e = shop.onScreen(at), away = dot(at.map((v, i) => v - shop.cam.pos[i]), shop.fwd);
-  const wide = Math.max(...nodes.get(name).scale) / (away * shop.tanH) * 160;
-  ok(Math.abs(e.x) < 0.95 && Math.abs(e.y) < 0.95, `${name} is off screen`);
-  ok(wide >= 20, `${name} is ${wide.toFixed(0)} px wide: too small for a finger`);
+  const b = screenBox(shop, name), wide = b.x1 - b.x0, tall = b.y1 - b.y0;
+  ok(b.x0 >= 2 && b.x1 <= SCREEN_W - 2 && b.y0 >= 14, `${name} is off screen`);
+  ok(wide >= FINGER && tall >= FINGER, `${name} is ${wide.toFixed(0)}x${tall.toFixed(0)} px: too small for a finger`);
+  ok(b.y1 <= ASK_SLIP.y - 2, `${name} is under the slip of the thing picked (down to ${b.y1.toFixed(0)} px)`);
   ok(gltf.nodes.filter(n => n.name.startsWith(name + '_icon_')).length >= 5, `${name} has no picture on it`);
-  console.log(`${name}: screen ${(e.x * 160 + 160).toFixed(0)}, ${(120 - e.y * 120).toFixed(0)} px, ${wide.toFixed(0)} px wide`);
-  return { y: 120 - e.y * 120, x: e.x * 160 + 160, wide };
+  console.log(`${name}: screen ${b.x0.toFixed(0)}..${b.x1.toFixed(0)}, ${b.y0.toFixed(0)}..${b.y1.toFixed(0)} px`);
+  return b;
 });
-ok(wallKeys[1].y - wallKeys[0].y >= (wallKeys[0].wide + wallKeys[1].wide) / 2 + 4, 'the two keys beside the hatch touch');
-ok(wallKeys[0].x + wallKeys[0].wide / 2 + 24 + 6 <= SCREEN_W, 'the price of a swap does not fit beside its key');
+ok(wallKeys[0].x1 + 8 <= wallKeys[1].x0, 'the two keys under the counter touch');
+{ // the price of a swap hangs on the corner of its key (see RoomScene: the label of hatch_reroll)
+  const at = shop.px(pose('hatch_reroll').t);
+  ok(at[0] + 15 + 12 <= SCREEN_W && at[1] - 27 >= 14, 'the price of a swap does not fit on its key');
+}
 const facing = quat.multiply(shop.cam.rot, quat.fromAxisAngle([1, 0, 0], Math.PI / 2));
 ok(dot(quat.rotate(facing, [0, 1, 0]), shop.fwd) < -0.99, 'fanned cards do not face you');
 ok(dot(quat.rotate(facing, [0, 0, -1]), shop.up) > 0.99, 'fanned cards are not upright');
 ok(dot(quat.rotate(facing, [1, 0, 0]), shop.right) > 0.99, 'fanned cards are mirrored');
-const DIST = Number(room.match(/PILE_DIST = ([\d.]+)/)[1]), WIDTH = Number(room.match(/PILE_WIDTH = ([\d.]+)/)[1]);
-for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
+const DIST = Number(room.match(/PILE_DIST = ([\d.]+)/)[1]), WIDTH = Number(room.match(/PILE_WIDTH = ([\d.]+)/)[1]), RISE = Number(room.match(/PILE_RISE = ([\d.]+)/)[1]);
+// the deck fanned out in front of you: under the line that says what to do, over the stubs, and every card of it
+// big enough to be picked with a finger
+const SCRAP_STUBS = SCREEN_H - 44;                 // see RoomScene: #scrapButtons
+ok(DECK_STUB.y >= SCRAP_STUBS, 'the stub that puts the deck away is higher than the ones under a write-off: the grid is checked against those');
+for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 56]) {
   const { cols, rows, stepX, stepY, scale } = gridLayout(n, WIDTH);
-  const half = CARD_H / 2 * scale, top = (rows - 1) / 2 * stepY + 0.035 + half, bottom = -(rows - 1) / 2 * stepY + 0.035 - half;
-  const px = v => v / (DIST * shop.tanV) * 120;
+  const half = CARD_H / 2 * scale, top = (rows - 1) / 2 * stepY + RISE + half, bottom = -(rows - 1) / 2 * stepY + RISE - half;
+  const px = v => v / (DIST * shop.tanV) * CY, wide = CARD_W * scale / (DIST * shop.tanH) * CX;
   ok(stepX >= CARD_W * scale * 1.05, `grid of ${n}: cards touch`);
   ok(WIDTH / 2 / (DIST * shop.tanH) < 0.98, `grid of ${n} is wider than the frame`);
-  ok(px(top) < 120 - 24 && px(bottom) > -(120 - 38), `grid of ${n} runs into the title or the buttons (${px(top).toFixed(0)} up, ${px(bottom).toFixed(0)} down)`);
-  console.log(`grid of ${n}: ${cols}x${rows}, card ${(CARD_W * scale / (DIST * shop.tanH) * 160).toFixed(0)} px wide, from ${(120 - px(top)).toFixed(0)} to ${(120 - px(bottom)).toFixed(0)} px`);
+  ok(CY - px(top) >= 26 && CY - px(bottom) <= SCRAP_STUBS - 4, `grid of ${n} runs into the title or the buttons (from ${(CY - px(top)).toFixed(0)} to ${(CY - px(bottom)).toFixed(0)} px)`);
+  ok(wide >= 22 && stepX / (DIST * shop.tanH) * CX >= 26, `grid of ${n}: a card ${wide.toFixed(0)} px wide is too small for a finger`);
+  console.log(`grid of ${n}: ${cols}x${rows}, card ${wide.toFixed(0)} px wide, from ${(CY - px(top)).toFixed(0)} to ${(CY - px(bottom)).toFixed(0)} px`);
 }
 
 // 4 ── the cards
@@ -306,16 +369,39 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
     }
     ok(programOf('nobody', 3, 1) === null, 'a program that does not exist can be asked for');
     ok(programOf('committee', SHIFTS - 1, 2).hp > programOf('committee', SHIFTS - 1, 1).hp, 'the commission of the second quarter is no stronger');
-    // what a door says of itself fits its tag, for every program and every trait
-    for (const lang of ['ru', 'en']) {
-      setLang(lang);
-      for (const id of Object.keys(LOOKS)) {
-        const p = programOf(id, SHIFTS - 1, 3), tip = { title: `«${t('prog.' + id)}»`, text: t('trait.' + (p.trait ?? 'plain')) + '\n' + t('door.stats', p.hp, p.lo, p.hi), foot: t('tip.click', t('do.enter')) };
-        const size = Tip.measure(tip);
-        ok(size.lines.length <= 3 && size.w <= 180 && size.h <= 60, `${lang}: the tag of the door of "${id}" is ${size.w}x${size.h}, ${size.lines.length} lines`);
+    // what a door says of itself fits the slip at the bottom of the corridor, for every program and every trait;
+    // the name of the program fits the plate over the door, in two lines if it is a long one
+    {
+      const file = readFileSync('art/hall.glb'), hall = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString('utf8'));
+      const corridor = stage(hall), eye = corridor.view('Cam_hall');
+      const plates = [], leaves = [];
+      for (let k = 0; k < DOORS; k++) {
+        const plate = corridor.screenBox(eye, `door_sign_${k}`), leaf = corridor.screenBox(eye, `door_${k}_leaf`);
+        plates.push(plate); leaves.push(leaf);
+        ok(plate.x0 >= 1 && plate.x1 <= SCREEN_W - 1 && plate.y0 >= 38, `the plate of door ${k} is off screen or under what is said (${plate.x0.toFixed(0)}..${plate.x1.toFixed(0)} px, from ${plate.y0.toFixed(0)} down)`);
+        if (k) ok(plates[k - 1].x1 + 2 <= plate.x0, `the plates of doors ${k - 1} and ${k} touch`);
+        ok(leaf.x0 >= -1 && leaf.x1 <= SCREEN_W + 1, `door ${k} is cut by the frame (${leaf.x0.toFixed(0)}..${leaf.x1.toFixed(0)} px)`);
+        ok(leaf.x1 - leaf.x0 >= 2 * FINGER, `door ${k} is ${(leaf.x1 - leaf.x0).toFixed(0)} px wide: hard to hit with a finger`);
+        ok(leaf.y1 <= ASK_SLIP.y + 4, `door ${k} goes under the slip that says what is behind it (down to ${leaf.y1.toFixed(0)} px)`);
       }
+      const plateW = Math.min(...plates.map(p => p.x1 - p.x0)), plateH = Math.min(...plates.map(p => p.y1 - p.y0));
+      for (const lang of ['ru', 'en']) {
+        setLang(lang);
+        const body = Math.floor((ASK_SLIP.h - 2 - 11 - 4 - 12) / 9), wide = slipWrap(ASK_SLIP.w);
+        for (const id of Object.keys(LOOKS)) {
+          const p = programOf(id, SHIFTS - 1, 3), tip = { title: `«${t('prog.' + id)}»`, text: t('trait.' + (p.trait ?? 'plain')) + '\n' + t('door.stats', p.hp, p.lo, p.hi), foot: t('tip.click', t('do.enter')) };
+          const size = Tip.measure(tip, wide);
+          ok(size.lines.length <= body && size.lines.every(l => l.length <= wide), `${lang}: the slip of the door of "${id}" takes ${size.lines.length} lines of ${body}`);
+          ok(FontRu.measure(tip.title) <= ASK_SLIP.w - 12 && FontRu.measure(tip.foot) <= ASK_SLIP.w - 12, `${lang}: the slip of the door of "${id}" does not hold its name or its foot`);
+          const key = 'sign.' + id, lines = (t(key) === key ? t('prog.' + id) : t(key)).split('|');
+          ok(lines.length <= 2 && lines.length * 9 <= plateH - 2, `${lang}: the name of "${id}" takes ${lines.length} lines of a plate ${plateH.toFixed(0)} px tall`);
+          ok(lines.every(l => FontRu.measure(l) <= plateW - 6), `${lang}: "${lines.join(' / ')}" is wider than the plate over a door (${plateW.toFixed(0)} px)`);
+        }
+        ok(FontRu.measure(t('do.enter')) <= ASK_STUB.w - 12, `${lang}: "${t('do.enter')}" does not fit its stub`);
+      }
+      setLang('ru');
+      console.log(`doors: ${leaves.map(l => `${l.x0.toFixed(0)}..${l.x1.toFixed(0)}`).join(', ')} px, down to ${leaves[0].y1.toFixed(0)} px; plates ${plateW.toFixed(0)}x${plateH.toFixed(0)} px`);
     }
-    setLang('ru');
     console.log(`quarter: best turn of the starting deck ${hit}; reserves ${makeEnemies(1).map(f => f.hp).join(' ')}`);
   }
   const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], crowbar: [3, 5],
@@ -374,7 +460,7 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
       const name = TYPES[k].blank ? t('type.' + k) : `${t('type.' + k)} 12`;
       for (const line of [t('say.prize'), t('say.prizeOpen', name), t('say.prizeRare', name), t('say.prizeTaken', name),
                           t('shop.toDeck', name), t('shop.scrapped', name, 30)]) {
-        ok(line.length <= 53, `${lang}: "${line}" is ${line.length} chars`);
+        saidFits(lang, 'a line about a card', line);
       }
     }
     for (const verb of Object.keys(ru).filter(k => k.startsWith('do.'))) for (const how of ['tip.tap', 'tip.click']) {
@@ -392,7 +478,31 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
         ok(lines.length <= body && lines.every(l => l.length <= room), `${lang}: the prize slip of "${k}" takes ${lines.length} lines of ${body} (${lines.join(' / ')})`);
         ok(FontRu.measure(tip.title) + 8 + FontRu.measure(num) <= inner && FontRu.measure(foot) <= inner, `${lang}: the prize slip does not hold "${tip.title} ${num}" or "${foot}"`);
       }
-      ok(PRIZE_SLIP.x + PRIZE_SLIP.w <= SCREEN_W && PRIZE_SLIP.y + PRIZE_SLIP.h <= 240, 'the prize slip hangs off the screen');
+      ok(PRIZE_SLIP.x + PRIZE_SLIP.w <= SCREEN_W && PRIZE_SLIP.y + PRIZE_SLIP.h <= SCREEN_H, 'the prize slip hangs off the screen');
+    }
+    // the slip at the bottom of the hatch holds whatever stands on the shelf, and the stub under it — what a press does
+    {
+      const wide = slipWrap(ASK_SLIP.w), inner = ASK_SLIP.w - 12, body = Math.floor((ASK_SLIP.h - 2 - 11 - 4 - 12) / 9);
+      const holds = (tip, what) => {
+        const { lines, num } = Tip.measure(tip, wide);
+        ok(lines.length <= body && lines.every(l => l.length <= wide), `${lang}: the slip of ${what} takes ${lines.length} lines of ${body} (${lines.join(' / ')})`);
+        ok(FontRu.measure(tip.title ?? '') + 8 + FontRu.measure(num) <= inner && FontRu.measure(tip.foot) <= inner, `${lang}: the slip of ${what} does not hold "${tip.title} ${num}" or "${tip.foot}"`);
+      };
+      const feet = verb => [t('tip.click', verb), t('shop.poor', 99, 99)];
+      for (const k of kinds) for (const foot of feet(t('do.buy', 99))) holds({ title: t('type.' + k), num: TYPES[k].blank ? '' : 12, text: t('text.' + k, 12, OVERLOAD_BACKFIRE), foot }, `the card "${k}"`);
+      for (const m of MODS) for (const foot of feet(t('do.buy', 99))) holds({ title: t('mod.' + m.id), text: t(`mod.${m.id}.desc`), foot }, `the module "${m.id}"`);
+      for (const [hint, verb] of [['hint.scrapBin', t('do.scrap', 99)], ['hint.reroll', t('do.reroll', 99)], ['hint.bell', t('do.close')]]) {
+        for (const foot of feet(verb)) holds({ ...tipOf(t(hint)), foot }, `"${hint}"`);
+        ok(FontRu.measure(verb) <= ASK_STUB.w - 12, `${lang}: "${verb}" does not fit the stub under the slip`);
+      }
+      ok(FontRu.measure(t('do.buy', 99)) <= ASK_STUB.w - 12, `${lang}: "${t('do.buy', 99)}" does not fit the stub under the slip`);
+      // the other stubs: the prize, the deck, the two under a write-off (see RoomScene: #scrapButtons), the office
+      for (const [text, w] of [[t('prize.take'), PRIZE_STUB.w], [t('deck.close'), DECK_STUB.w], [t('scrap.confirm', SCRAP_PRICE), 142], [t('scrap.cancel'), 80], [t('perks.do', 999), PERK_STUB.w],
+                               [t('menu.play'), 168], [t('menu.perks'), 168], [t('menu.settings'), 168], [t('menu.back'), 168],
+                               [t('settings.lang', 'РУССКИЙ'), 212], [t('settings.lang', 'ENGLISH'), 212], [t('settings.sound', t('settings.off')), 212],
+                               [t('settings.reset'), 212], [t('settings.resetSure'), 212]]) {
+        ok(FontRu.measure(text) <= w - 12, `${lang}: "${text}" does not fit a stub ${w} px wide`);
+      }
     }
     // the slip in the personnel office holds whatever a perk has to say: at every level, rich or poor, mouse or finger
     const room = slipWrap(PERK_SLIP.w), inner = PERK_SLIP.w - 12, body = Math.floor((PERK_SLIP.h - 2 - 11 - 4 - 12) / 9);
@@ -400,8 +510,8 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
       const { lines, num } = Tip.measure(tip, room);
       ok(lines.length <= body && lines.every(l => l.length <= room), `${lang}: the slip of ${what} takes ${lines.length} lines of ${body} (${lines.join(' / ')})`);
       ok(FontRu.measure(tip.title) + 8 + FontRu.measure(num) <= inner, `${lang}: the strip of ${what} does not hold "${tip.title}" and "${num}"`);
-      ok(FontRu.measure(tip.foot) <= inner, `${lang}: "${tip.foot}" is too long for the bottom of a slip`);
-      ok(!/\{\d\}|undefined|NaN/.test([tip.title, num, tip.text, tip.foot].join(' ')), `${lang}: the slip of ${what} has a hole in it: ${tip.text} / ${tip.foot}`);
+      ok(!tip.foot || FontRu.measure(tip.foot) <= inner, `${lang}: "${tip.foot}" is too long for the bottom of a slip`);
+      ok(!/\{\d\}|undefined|NaN/.test([tip.title, num, tip.text, tip.foot ?? ''].join(' ')), `${lang}: the slip of ${what} has a hole in it: ${tip.text} / ${tip.foot}`);
     };
     for (const p of PERKS) for (let level = 0; level <= p.max; level++) for (const purse of [0, 99]) for (const touch of [false, true]) {
       slipFits(perkSlip(p, { [p.id]: level }, purse, touch), `${p.id} at level ${level}`);
@@ -409,8 +519,10 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
     for (const how of ['perks.hover', 'perks.touch']) slipFits({ title: t('perks.aboutTitle'), text: t('perks.about'), foot: t(how) }, 'the office itself');
     const tough = perkSlip(PERKS.find(p => p.id === 'tough'), { tough: 1 }, 99).text;
     ok(tough.includes(String(maxHp([], { tough: 1 }))) && tough.includes(String(maxHp([], { tough: 2 }))), `${lang}: the slip does not say what the reserve is and what it would be: ${tough}`);
+    // a finger has a stub to press, so its slip says nothing of a press — unless there is nothing to be had
+    ok(perkSlip(PERKS[0], {}, 99, true).foot === undefined && perkSlip(PERKS[0], {}, 0, true).foot && perkSlip(PERKS[0], {}, 99, false).foot, `${lang}: the foot of a perk's slip is not what the pointer needs`);
     for (const key of Object.keys(ru).filter(k => k.startsWith('prog.'))) for (const tr of Object.keys(ru).filter(k => k.startsWith('trait.'))) {
-      ok(t('status.trait', t(key), t(tr)).length <= 53, `${lang}: «${t(key)}» with "${t(tr)}" does not fit the line`);
+      saidFits(lang, `«${t(key)}» with its trait`, t('status.trait', t(key), t(tr)));
     }
   }
   setLang('ru');
@@ -425,25 +537,25 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
   const facePx = (p, x, y) => table.px(mat4.transformPoint(mat4.fromTRS(mat4.create(), p.t, p.r, p.s), [(x - 7.5) * U, 0, (y - 10.5) * U]));
   const box = pts => ({ x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) });
   const cardBox = p => box([[0, 0], [15, 0], [0, 21], [15, 21]].map(([x, y]) => facePx(p, x, y)));
-  const inFrame = b => b.x0 >= 0 && b.x1 <= 320 && b.y0 >= 12 && b.y1 <= 240;
+  const inFrame = b => b.x0 >= 0 && b.x1 <= SCREEN_W && b.y0 >= 12 && b.y1 <= SCREEN_H;
   const apart = (a, b) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
 
   // the hand: the number and the whole picture of every card are on screen; of a card lying under its
   // neighbour the strip, the number and a third of the picture still show
-  let handTop = 240, handBox = null;
+  let handTop = SCREEN_H, handBox = null;
   for (let n = 1; n <= 5; n++) for (let i = 0; i < n; i++) {
     const p = handPose(table.cam, i, n), b = box([[0.5, 0.5], [14.5, 0.5], [2, 18.25], [14, 18.25]].map(([x, y]) => facePx(p, x, y)));
-    ok(b.x0 >= 0 && b.x1 <= 320 && b.y1 <= 243.5, `hand of ${n}: card ${i} is cut by the frame (${b.x0.toFixed(0)}..${b.x1.toFixed(0)}, down to ${b.y1.toFixed(0)})`);   // a row of the picture at most
+    ok(b.x0 >= 0 && b.x1 <= SCREEN_W && b.y1 <= SCREEN_H + 3.5, `hand of ${n}: card ${i} is cut by the frame (${b.x0.toFixed(0)}..${b.x1.toFixed(0)}, down to ${b.y1.toFixed(0)})`);   // a row of the picture at most
     if (i + 1 < n) {
       const next = facePx(handPose(table.cam, i + 1, n), 0, 10)[0], own = facePx(p, 0, 10)[0], unit = (facePx(p, 15, 10)[0] - own) / 15;
       ok((next - own) / unit >= 9, `hand of ${n}: only ${((next - own) / unit).toFixed(1)} of 15 columns of card ${i} show`);
+      ok(next - own >= FINGER, `hand of ${n}: ${(next - own).toFixed(0)} px of card ${i} show: too little for a finger`);
     }
     if (n === 5) { const c = cardBox(p); handTop = Math.min(handTop, c.y0); handBox = handBox ? box([[handBox.x0, handBox.y0], [handBox.x1, handBox.y1], [c.x0, c.y0], [c.x1, c.y1]]) : c; }
   }
   const one = cardBox(handPose(table.cam, 2, 5)), lifted = cardBox(handPose(table.cam, 2, 5, true));
   ok(one.x1 - one.x0 >= 40, `a card in the hand is only ${(one.x1 - one.x0).toFixed(0)} px wide`);
   ok(one.y0 - lifted.y0 >= 8, 'the card under the pointer hardly rises');
-  ok(facePx(handPose(table.cam, 2, 5, true), 14, 18.25)[1] <= 240 - 14, 'the hint line covers the picture of the card it is about');
   console.log(`hand of 5: ${handBox.x0.toFixed(0)}..${handBox.x1.toFixed(0)} px, top at ${handTop.toFixed(0)} px, a card ${(one.x1 - one.x0).toFixed(0)} px wide, lifts ${(one.y0 - lifted.y0).toFixed(0)} px`);
 
   // places for your cards: on screen, clear of each other and of the hand
@@ -453,7 +565,7 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
     ok(b.y1 <= handTop + 2, `the hand covers place ${k + 1} (${b.y1.toFixed(0)} against ${handTop.toFixed(0)} px)`);
     // a card on the table is a trapezium on screen: compare the near corners and the far corners, not the boxes
     if (k) for (const y of [0, 21]) ok(facePx(slotPose[k - 1], 15, y)[0] + 1 < facePx(slotPose[k], 0, y)[0], `places ${k} and ${k + 1} overlap`);
-    ok(facePx(slotPose[k], 15, 0)[0] - facePx(slotPose[k], 0, 0)[0] >= 24, `a card in place ${k + 1} is too small to read`);
+    ok(facePx(slotPose[k], 15, 0)[0] - facePx(slotPose[k], 0, 0)[0] >= FINGER, `a card in place ${k + 1} is too small for a finger`);
   });
   console.log(`places: ${slots.map(b => `${b.x0.toFixed(0)}..${b.x1.toFixed(0)}`).join(', ')} px, ${slots[0].y0.toFixed(0)}..${slots[0].y1.toFixed(0)} px down`);
 
@@ -471,21 +583,71 @@ for (const n of [9, 16, 17, 24, 27, 28, 36, 40, 41, 48, 56]) {
   const reader = pose('reader_card');
   ok(dot(quat.rotate(reader.r, [0, 0, -1]), [0, 1, 0]) > 0.95, 'a card over the reader does not stand upright');
   // everything you press or read is on screen and the hand is not in the way
-  const world = name => { let m = mat4.create(), n = nodes.get(name); const up = new Map(); gltf.nodes.forEach(p => (p.children ?? []).forEach(c => up.set(gltf.nodes[c], p)));
-    const chain = []; for (let q = n; q; q = up.get(q)) chain.unshift(q);
-    for (const q of chain) m = mat4.multiply(mat4.create(), m, mat4.fromTRS(mat4.create(), q.translation ?? [0, 0, 0], q.rotation ?? [0, 0, 0, 1], q.scale ?? [1, 1, 1]));
-    return [m[12], m[13], m[14]]; };
-  const things = ['btn_start', 'key_7', 'deck', 'talon_tray', 'tablo_norm_window', 'tablo_out_window', 'tablo_dnorm_window', 'tablo_dout_window',
+  const world = name => { const m = worldOf(name); return [m[12], m[13], m[14]]; };
+  const things = ['btn_start', 'key_7', 'deck', 'tablo_norm_window', 'tablo_out_window', 'tablo_dnorm_window', 'tablo_dout_window',
                   'toggle_nut_0', 'toggle_nut_5', 'clipboard', 'reader_bezel', ...[0, 1, 2, 3, 4, 5, 6, 7].map(k => `route_lamp_${k}`)];
   for (const name of things) {
     const [x, y] = table.px(world(name));
-    ok(x >= 4 && x <= 316 && y >= 14 && y <= 236, `${name} is off screen (${x.toFixed(0)}, ${y.toFixed(0)})`);
+    ok(x >= 4 && x <= SCREEN_W - 4 && y >= 14 && y <= SCREEN_H - 4, `${name} is off screen (${x.toFixed(0)}, ${y.toFixed(0)})`);
     ok(!(x > handBox.x0 - 2 && x < handBox.x1 + 2 && y > handBox.y0 - 2), `the hand covers ${name} (${x.toFixed(0)}, ${y.toFixed(0)})`);
   }
   const lamps = [0, 1, 2, 3, 4, 5, 6, 7].map(k => table.px(world(`route_lamp_${k}`)));
   lamps.forEach((p, k) => { if (k) ok(Math.hypot(p[0] - lamps[k - 1][0], p[1] - lamps[k - 1][1]) >= 5, `route lamps ${k - 1} and ${k} merge`); });
   console.log(`route: lamps from ${lamps[0].map(v => v.toFixed(0))} to ${lamps[7].map(v => v.toFixed(0))} px; start ${table.px(world('btn_start')).map(v => v.toFixed(0))}, deck ${table.px(world('deck')).map(v => v.toFixed(0))}`);
   ok(HAND.dist > 0.2, 'the hand is inside the near plane');
+
+  // what a finger presses at the table is big enough for one, on screen, and the hand is not over it
+  for (const name of ['btn_start', 'key_7', 'deck', 'clipboard']) {
+    const b = screenBox(table, name), wide = b.x1 - b.x0, tall = b.y1 - b.y0;
+    ok(wide >= FINGER && tall >= FINGER, `${name} is ${wide.toFixed(0)}x${tall.toFixed(0)} px: too small for a finger`);
+    // the frame may shave a sliver off a thing as big as that, but its middle is a finger's half away from the edge
+    ok(b.x0 >= -3 && b.x1 <= SCREEN_W + 3 && b.y0 >= 14 && (b.x0 + b.x1) / 2 >= FINGER / 2 + 4 && (b.x0 + b.x1) / 2 <= SCREEN_W - FINGER / 2 - 4, `${name} is cut by the frame (${b.x0.toFixed(0)}..${b.x1.toFixed(0)} px)`);
+    ok(b.y1 <= handTop + 6, `the hand covers ${name} (down to ${b.y1.toFixed(0)} px, the hand from ${handTop.toFixed(0)})`);
+    console.log(`${name}: ${b.x0.toFixed(0)}..${b.x1.toFixed(0)}, ${b.y0.toFixed(0)}..${b.y1.toFixed(0)} px`);
+  }
+  // the words the game writes on the button and on the key fit them
+  for (const lang of ['ru', 'en']) {
+    setLang(lang);
+    const key = screenBox(table, 'key_7'), btn = screenBox(table, 'btn_start');
+    ok(FontRu.measure(t('cap.discard')) <= key.x1 - key.x0 - 4, `${lang}: "${t('cap.discard')}" is wider than its key`);
+    ok(FontRu.measure(t('cap.start')) <= btn.x1 - btn.x0 - 8, `${lang}: "${t('cap.start')}" is wider than its button`);
+  }
+  setLang('ru');
+  // the two stands read out whole under a finger: each is wide enough to hit
+  for (const name of ['route_plate', 'toggle_plate']) {
+    const b = screenBox(table, name);
+    ok(b.x1 - b.x0 >= FINGER - 4 && b.y1 - b.y0 >= FINGER, `${name} is ${(b.x1 - b.x0).toFixed(0)}x${(b.y1 - b.y0).toFixed(0)} px: too small for a finger`);
+    ok(b.x0 >= 0 && b.x1 <= SCREEN_W, `${name} is cut by the frame`);
+  }
+
+  // paper over the picture: every slip and stub is on the screen, a stub is tall enough to press, and a slip
+  // and the stub under it do not overlap
+  const papers = { PRIZE_SLIP, PRIZE_STUB, ASK_SLIP, ASK_STUB, DECK_STUB, PERK_SLIP, PERK_STUB };
+  for (const [name, b] of Object.entries(papers)) {
+    ok(b.x >= 0 && b.x + b.w + 2 <= SCREEN_W && b.y >= 12 && b.y + b.h + 2 <= SCREEN_H, `${name} hangs off the screen`);
+    if (name.endsWith('STUB')) ok(b.h >= FINGER && b.w >= 2 * FINGER, `${name} is ${b.w}x${b.h} px: too small for a finger`);
+  }
+  for (const [slip, stub] of [[PRIZE_SLIP, PRIZE_STUB], [ASK_SLIP, ASK_STUB], [PERK_SLIP, PERK_STUB]]) ok(slip.y + slip.h + 2 <= stub.y, 'a stub lies on the slip it belongs to');
+  ok(ROW_H >= 22 && ROW_Y + PERKS.length * ROW_H <= PERK_SLIP.y, `the rows of the personnel office are ${ROW_H} px tall, or run into the slip`);
+  ok(PERK_STUB.y + PERK_STUB.h + 6 <= SCREEN_H - 6 - 30 - 8, 'the stub of the personnel office lies on the way back');
+  // the card you won is held up beside its slip, not under it
+  {
+    const b = cardBox(heldPose(table.cam, PRIZE_HELD));
+    ok(b.x0 >= 0 && b.x1 <= PRIZE_SLIP.x - 2 && b.y1 <= SCREEN_H, `the card you won is at ${b.x0.toFixed(0)}..${b.x1.toFixed(0)} px, down to ${b.y1.toFixed(0)}: off screen or under its slip`);
+    ok(b.x1 - b.x0 >= 60, `the card you won is ${(b.x1 - b.x0).toFixed(0)} px wide: no bigger than one in the hand`);
+  }
+}
+
+// 6 ── a finger
+{
+  const tap = (held, moved) => wasLook({ x: 0, y: 0, touch: true, held, moved });
+  ok(!tap(0.08, 2) && !tap(LOOK_HOLD - 0.05, LOOK_MOVE - 2), 'a quick touch is taken for reading');
+  ok(tap(LOOK_HOLD + 0.01, 0) && tap(0.05, LOOK_MOVE + 1), 'a finger kept down, or drawn aside, is taken for a press');
+  ok(!wasLook({ x: 0, y: 0, touch: false }), 'a click of the mouse is taken for reading');
+  ok(LOOK_HOLD >= 0.25 && LOOK_HOLD <= 0.45, `a finger has to stay ${LOOK_HOLD} s to read: a tap is that long, or nobody waits that long`);
+  const scene = code[join('src', 'scenes', 'RoomScene.js')];
+  ok(/if \(hit\.ask && !again\) return;/.test(scene) && /if \(!hit\?\.act \|\| look\) return;/.test(scene), 'the order of a touch has changed: read RoomScene #click and this check again');
+  console.log(`finger: reads after ${LOOK_HOLD} s or ${LOOK_MOVE} px; presses ${FINGER} px and up`);
 }
 
 console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nall checks passed');

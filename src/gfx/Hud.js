@@ -1,4 +1,5 @@
 import { Font }  from './Font.js';
+import { W }     from './Renderer.js';
 
 /**
  * Draw the debug HUD into the top-left of the backbuffer.
@@ -21,5 +22,5 @@ export function drawHud(renderer, loop) {
 
   Font.drawText(renderer, 'FPS:' + fps,                2, 2,  fpsR, fpsG, fpsB);
   Font.drawText(renderer, 'DC:'  + renderer.drawCalls, 2, 9,  136, 221, 255);
-  Font.drawText(renderer, 'Sx'   + (renderer.gl.drawingBufferWidth / 320).toFixed(2), 2, 16, 255, 221, 136);
+  Font.drawText(renderer, 'Sx'   + (renderer.gl.drawingBufferWidth / W).toFixed(2), 2, 16, 255, 221, 136);
 }

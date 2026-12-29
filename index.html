@@ -25,22 +25,22 @@
       -webkit-touch-callout: none;
       -webkit-tap-highlight-color: transparent;
     }
-    /* its size is set from Renderer.js: as large as the window allows, 4:3 */
+    /* its size is set from Renderer.js: as large as the window allows, 9:16 */
     #canvas {
       image-rendering: pixelated;
       image-rendering: crisp-edges;
       touch-action: none;
     }
     #loading { position: absolute; }
-    /* held upright, a phone shows the room small: say so under the picture */
-    #turn { display: none; position: fixed; left: 0; right: 0; bottom: 12%; text-align: center; line-height: 1.6; }
-    @media (orientation: portrait) and (pointer: coarse) { #turn { display: block; } }
+    /* the picture is upright: a phone held sideways shows it small — say so beside it */
+    #turn { display: none; position: fixed; left: 4%; top: 50%; width: 22%; transform: translateY(-50%); text-align: center; line-height: 1.6; }
+    @media (orientation: landscape) and (pointer: coarse) { #turn { display: block; } }
   </style>
 </head>
 <body>
   <div id="loading">загрузка…</div>
   <canvas id="canvas"></canvas>
-  <div id="turn">поверните телефон набок — будет крупнее<br>turn the phone sideways for a bigger picture</div>
+  <div id="turn">держите телефон стоймя — будет крупнее<br>hold the phone upright for a bigger picture</div>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

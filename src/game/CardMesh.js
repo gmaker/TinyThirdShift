@@ -100,13 +100,15 @@ export function cardGeom(card, mats, { emit = 0 } = {}) {
 // ── Layouts ──────────────────────────────────────────────────────────────────
 
 /**
- * The hand is held up in front of the camera, large, the way you hold cards: `dist` metres from the eye,
- * each card `scale` times its real size, neighbours `step` apart and turned by `fan` radians, the outer
- * ones sagging by `sag`, all of them `drop` below the centre of the view: the number and the whole picture
- * are on the screen, the bottom edge is not. The card under the pointer straightens, rises by `lift` and
- * comes `near` metres closer, clear of its neighbours and of the hint line at the bottom of the screen.
+ * The hand is held up in front of the camera, the way you hold cards: `dist` metres from the eye, each card
+ * `scale` times its real size, neighbours `step` apart and turned by `fan` radians, the outer ones sagging
+ * by `sag`, all of them `drop` below the centre of the view — at the very bottom of the upright screen,
+ * side by side across its whole width: the number and the picture are on the screen, the bottom edge is
+ * not. The camera hangs low over the near edge of the table, so the hand is held close to it and small:
+ * further out the cards would go into the table. The card under the pointer straightens, rises by `lift`
+ * and comes `near` metres closer, clear of its neighbours.
  */
-export const HAND = { dist: 0.5, scale: 1.0, step: 0.084, drop: 0.219, fan: 0.05, sag: 0.002, tilt: 0.16, lift: 0.05, near: 0.02 };
+export const HAND = { dist: 0.45, scale: 0.66, step: 0.0768, drop: 0.311, fan: 0.035, sag: 0.001, tilt: 0.16, lift: 0.04, near: 0.014 };
 
 /**
  * Where the i-th of n held cards is. Each card lies over the one to its left.
@@ -124,11 +126,23 @@ export function handPose(cam, i, n, lifted = false) {
 }
 
 /**
- * A whole deck laid out in a grid `width` metres wide (for picking a card to write off).
+ * One card held up to be read: `x` metres right of the centre of the view and `y` above it, at the distance
+ * of the hand, `scale` times its real size, facing you squarely.
+ * @returns {{ t: number[], r: number[], s: number[] }}
+ */
+export function heldPose(cam, { x, y, scale }) {
+  const off = quat.rotate(cam.rot, [x, y, -(HAND.dist - HAND.near)]);
+  return { t: [cam.pos[0] + off[0], cam.pos[1] + off[1], cam.pos[2] + off[2]],
+           r: quat.multiply(cam.rot, quat.fromAxisAngle([1, 0, 0], Math.PI / 2 - HAND.tilt)), s: [scale, scale, scale] };
+}
+
+/**
+ * A whole deck laid out in a grid `width` metres wide (for picking a card to write off). The screen is
+ * narrow and tall, so the grid is too: few columns, as many rows as it takes.
  * @returns {{ cols: number, rows: number, stepX: number, stepY: number, scale: number }}
  */
 export function gridLayout(n, width) {
-  const cols = n <= 16 ? 8 : n <= 27 ? 9 : Math.max(10, Math.ceil(n / 4)), rows = Math.ceil(n / cols);   // never more than four rows
+  const cols = n <= 20 ? 5 : n <= 30 ? 6 : n <= 42 ? 7 : Math.max(8, Math.ceil(n / 7)), rows = Math.ceil(n / cols);
   const stepX = width / cols, scale = stepX * 0.9 / CARD_W;
   return { cols, rows, stepX, stepY: CARD_H * scale * 1.1, scale };
 }

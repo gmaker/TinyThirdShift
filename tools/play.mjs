@@ -4,7 +4,9 @@
 // the cards end up: the hand held at the camera, the numbered places, the reader, the route lamps,
 // the three face-down cards of a won shift, the supply hatch and the write-off grid. It cannot see a
 // picture — only that the logic holds; but it reads every line of text the room draws and every paper
-// tag it hangs on a thing, and it has a finger as well as a mouse: a touch that looks first and presses second.
+// tag it hangs on a thing, and it has a finger as well as a mouse: a quick touch presses, a finger kept down
+// only reads, and what cannot be taken back (a purchase, a door) is pointed at first and pressed with a stub.
+// The screen stands upright, 240 x 426.
 // Between two shifts it stands in the corridor, reads the three doors and walks into one — and checks that
 // the room behind it is done up for the program on the sign.
 // It steps into the personnel office in the yard and reads the slip that says what a perk gives, and at the
@@ -21,9 +23,10 @@ globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) 
 const { W, H, Renderer } = await import('../src/gfx/Renderer.js');
 const { Scene3D }  = await import('../src/gfx/Scene3D.js');
 const { loadGlb }  = await import('../src/gfx/Gltf.js');
-const { RoomScene, PRIZE_SLIP } = await import('../src/scenes/RoomScene.js');
+const { RoomScene, PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_STUB } = await import('../src/scenes/RoomScene.js');
 const { mat4 }     = await import('../src/math/m4.js');
-const { handPose, gridLayout, CARD_W, CARD_H, HAND } = await import('../src/game/CardMesh.js');
+const { handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } = await import('../src/game/CardMesh.js');
+const { LOOK_HOLD } = await import('../src/input/Pointer.js');
 const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES } = await import('../src/game/Rules.js');
 const { LOOKS }    = await import('../src/game/Looks.js');
 const { FontRu }   = await import('../src/gfx/FontRu.js');
@@ -33,11 +36,12 @@ const { en }       = await import('../src/i18n/en.js');
 void Renderer;
 
 // every line of text drawn in the last frame, with the row it was drawn on
-let lines = [], tips = [], sheets = [], slips = [], onPaper = false;
+let lines = [], tips = [], sheets = [], slips = [], stubs = [], onPaper = false;
 const drawText = FontRu.drawText;
 FontRu.drawText = (renderer, text, x, y, ...rest) => { lines.push({ text, x, y, onPaper }); return drawText(renderer, text, x, y, ...rest); };
 // …and every tag and every sheet of paper, with the thing the tag hangs on
-const drawTip = Tip.draw, drawSheet = Tip.sheet, drawSlip = Tip.slip;
+const drawTip = Tip.draw, drawSheet = Tip.sheet, drawSlip = Tip.slip, drawStub = Tip.stub;
+Tip.stub = (renderer, text, box, look) => { stubs.push({ text, box, look }); onPaper = true; drawStub.call(Tip, renderer, text, box, look); onPaper = false; };
 Tip.slip = (renderer, tip, box) => { slips.push({ tip, box }); onPaper = true; drawSlip.call(Tip, renderer, tip, box); onPaper = false; };
 Tip.draw = (renderer, tip, anchor, k) => { tips.push({ tip, anchor, at: Tip.place(tip, anchor) }); onPaper = true; drawTip.call(Tip, renderer, tip, anchor, k); onPaper = false; };
 Tip.sheet = (renderer, sheet, k) => { sheets.push(sheet); onPaper = true; drawSheet.call(Tip, renderer, sheet, k); onPaper = false; };
@@ -73,7 +77,7 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   store.clear();
   if (runs || save) store.set('tiny-third-shift/save-v1', JSON.stringify({ runs, ...save }));
   let clicks = [];
-  const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, consumeClick() {}, takeClicks() { const c = clicks; clicks = []; return c; } };
+  const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, looking: false, consumeClick() {}, takeClicks() { const c = clicks; clicks = []; return c; } };
   const left = [];
   const ctx = { renderer: screen, pointer, assets: { room, hall }, debug: { foeHp: 0, hp: 0, shift: 0, seniority: 0, trait: '', deck: '', shop: false, prog: '', ...debug },
                 sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto: (...a) => left.push(a) };
@@ -83,15 +87,23 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   const tray = s3.pose('foe_slot').t, onTray = n => Math.hypot(n.t[1] - tray[1], n.t[2] - tray[2]) < 0.05;   // a card off the tray is one held up
   const g = {
     scene, left, s3,
-    step(sec) { for (let i = 0; i < Math.round(sec * 60); i++) { scene.update(1 / 60); if (i % 5 === 0) scene.render(screen); } lines = []; tips = []; sheets = []; slips = []; scene.render(screen); },
+    step(sec) { for (let i = 0; i < Math.round(sec * 60); i++) { scene.update(1 / 60); if (i % 5 === 0) scene.render(screen); } lines = []; tips = []; sheets = []; slips = []; stubs = []; scene.render(screen); },
     /** What the room says: the tag of the thing pointed at, the line at the top, the status bar, and everything else. */
-    tip() { return tips[0]?.tip ?? slips[0]?.tip ?? null; },         // a tag hung on a thing — or, with none out, the slip that lies by the prize card
+    tip() { return tips[0]?.tip ?? slips[0]?.tip ?? null; },         // a tag hung on a thing — or, with none out, the slip that lies at the bottom
+    /** The slip that lies at the bottom of the screen, and the stubs that are out: what each says, where it is, whether it answers. */
+    slip() { return slips[0] ?? null; },
+    stub(text) { return stubs.find(b => text === undefined || b.text === text) ?? null; },
+    onStub(text) { const b = g.stub(text).box; return [b.x + (b.w >> 1), b.y + (b.h >> 1)]; },
     tagAt() { return tips[0]?.at ?? null; },
     /** The tag read as one line: «РАЗРЯД 4: НАНОСИТ 4 УРОНА». */
     hint() { const p = g.tip(); return !p ? '' : (p.title ? p.title + (p.num === '' || p.num === undefined ? '' : ' ' + p.num) + ': ' : '') + (p.text ?? ''); },
     sheet() { return sheets[0] ?? null; },
-    said() { return lines.find(l => l.y === 14 && !l.onPaper)?.text ?? ''; },
-    status() { return lines.find(l => l.y === 2 && !l.onPaper)?.text ?? ''; },
+    /** What is said under the status bar: it takes a line or two of the upright screen, read here as one. */
+    said() { return lines.filter(l => (l.y === 15 || l.y === 26) && !l.onPaper).sort((a, b) => a.y - b.y).map(l => l.text).join(' '); },
+    /** The status bar: where you are on the left, your coupons on the right. */
+    status() { return lines.filter(l => l.y === 2 && !l.onPaper).sort((a, b) => a.x - b.x).map(l => l.text).join('  '); },
+    /** The program you are up against, as the line under the status bar names it once nothing else is being said. */
+    foe() { return g.said().match(/«(.+?)»/)?.[1] ?? ''; },
     texts() { return lines.filter(l => !l.onPaper).map(l => l.text); },
     /** The cards a beaten program has dropped, left to right. */
     prizes() { return g.s3.nodesWith('prize_').filter(n => n.visible).sort((a, b) => a.t[0] - b.t[0]); },
@@ -101,6 +113,10 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
     /** Pick a face-down prize and wait for it to come up and for the other two to turn over; then put it into the deck. */
     pick(n) { g.click(g.onCard(n, 7.5, 10.5), 0.2); g.away(); g.step(1.4); return g.mine(); },
     keep() { g.click(TAKE, 0.2); g.away(); g.step(0.8); },
+    /** Wait, `sec` at most, until `seen()` holds; says whether it came to hold. */
+    until(seen, sec = 8) { for (let i = 0; i < sec * 4 && !seen(); i++) g.step(0.25); return !!seen(); },
+    /** Wait for whatever is being said to be over. */
+    hush() { for (let i = 0; i < 12 && g.said() && !/^«[^»]+»(:|$)/.test(g.said()); i++) g.step(0.5); },
     /** The names of the held cards, left to right, read off the hint line. */
     names() { const out = g.held().map(c => { g.hover(g.onCard(c)); g.step(0.1); return g.tip()?.title ?? ''; }); g.away(); g.step(0.5); return out; },
     px(p) { const m = g.s3.viewProj, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
@@ -111,8 +127,11 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
     hover([x, y]) { pointer.touch = false; pointer.inside = true; pointer.x = x; pointer.y = y; },
     away() { pointer.touch = false; pointer.inside = false; },
     click([x, y], wait = 0.5) { pointer.touch = false; clicks.push({ x, y, touch: false }); g.step(wait); },
-    /** A finger: it lands, lifts, and stays where it was. */
-    tap([x, y], wait = 0.5) { pointer.touch = true; pointer.inside = true; pointer.x = x; pointer.y = y; clicks.push({ x, y, touch: true }); g.step(wait); },
+    /** A finger: it lands, lifts at once, and stays where it was. */
+    tap([x, y], wait = 0.5) { pointer.touch = true; pointer.inside = true; pointer.x = x; pointer.y = y; clicks.push({ x, y, touch: true, held: 0.08, moved: 0 }); g.step(wait); },
+    /** A finger put down and kept there: it reads. `lift` takes it off after that long a stay. */
+    hold([x, y], wait = 0.5) { Object.assign(pointer, { touch: true, inside: true, x, y, down: true, looking: true }); g.step(wait); },
+    lift(wait = 0.3) { Object.assign(pointer, { down: false, looking: false }); clicks.push({ x: pointer.x, y: pointer.y, touch: true, held: LOOK_HOLD + 0.4, moved: 0 }); g.step(wait); },
     /** The corridor: is it on the screen, which doors are open (their lamps burn), where a door is, and a walk through one. */
     inHall() { return g.status().includes(ru['status.hall']); },
     doors() { return [...Array(DOORS).keys()].filter(k => g.hall.node(`door_lamp_${k}`).override === g.hall.materials.bulb); },
@@ -120,8 +139,10 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
              return [Math.round(((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * 0.5 + 0.5) * W), Math.round((0.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * 0.5) * H)]; },
     onDoor(k) { const a = g.hall.node(`door_${k}_leaf`).aabb, mid = [0, 1, 2].map(i => (a.min[i] + a.max[i]) / 2); return g.hpx(mat4.transformPoint(g.hall.node(`door_${k}_leaf`).world, mid)); },
     onSign(k) { const w = g.hall.node(`door_sign_${k}`).world; return g.hpx([w[12], w[13], w[14]]); },
-    /** The program on the sign of door k, by its id; '' if nothing is written there. */
-    signOf(k) { const [x, y] = g.onSign(k), l = lines.find(q => !q.onPaper && Math.abs(q.y - (y - 3)) <= 1 && Math.abs(q.x + FontRu.measure(q.text) / 2 - x) <= 2); return PROGRAMS.find(id => nameOf(id) === l?.text) ?? ''; },
+    /** What is written on the sign of door k, top line first. */
+    signLines(k) { const [x, y] = g.onSign(k); return lines.filter(q => !q.onPaper && Math.abs(q.y + 3 - y) <= 10 && Math.abs(q.x + FontRu.measure(q.text) / 2 - x) <= 2).sort((a, b) => a.y - b.y).map(q => q.text); },
+    /** The program on the sign of door k, by its id; '' if nothing is written there. A long name is written in two lines. */
+    signOf(k) { const text = g.signLines(k).join('|'); return PROGRAMS.find(id => (ru['sign.' + id] ?? nameOf(id)) === text) ?? ''; },
     enter(k) { g.click(g.onDoor(k), 0.2); g.away(); g.step(4.5); },
     cards() { return g.s3.nodesWith('card_').filter(n => n.visible); },
     held() { return g.cards().filter(n => n.tint[3] > 0.5).sort((a, b) => a.t[0] - b.t[0]); },
@@ -131,11 +152,12 @@ function open(debug = {}, { order = false, runs = 0, save = null } = {}) {
   g.hall = corridor;
   // a first night opens with the order held up to your eyes; unless that is what is being looked at, put it down
   g.step(0.4);
-  if (!order && g.sheet()) g.click([160, 120], 0.1);
+  if (!order && g.sheet()) g.click(MIDDLE, 0.1);
   return g;
 }
-/** Beside a prize card that is held up: the stub that files it on the left, the slip that says what it is on the right. */
-const TAKE = [80, H - 55], ON_SLIP = [250, 190];
+const mid = b => [b.x + (b.w >> 1), b.y + (b.h >> 1)], MIDDLE = [W >> 1, H >> 1];
+/** Beside a prize card that is held up: the slip that says what it is, and under the slip the stub that files it. */
+const TAKE = mid(PRIZE_STUB), ON_SLIP = mid(PRIZE_SLIP);
 const near = (a, b, eps = 0.002) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < eps;
 
 try {
@@ -228,8 +250,10 @@ try {
     inHand(5, 'after a discard'); onTable(0, 'after a discard');
 
     // the hint line answers for the things around the table too
-    for (const name of ['route_lamp_0', 'route_lamp_7', 'play_mark_3', 'phone_body', 'glamp_shade', 'pennant', 'foe_ledge', 'deck', 'tablo_out_window']) {
-      g.hover(g.at(name));
+    for (const name of ['route_lamp_0', 'route_lamp_7', 'play_mark_3', 'tea_holder', 'glamp_shade', 'ashtray', 'foe_ledge', 'deck', 'tablo_out_window', 'toggle_nut_0']) {
+      // the tray is a long thing with the machine's cards in the middle of it: point at its end
+      const ledge = g.s3.pose('foe_slot').t;
+      g.hover(name === 'foe_ledge' ? g.px([ledge[0] - 0.34, ledge[1], ledge[2]]) : g.at(name));
       g.step(0.1);
       const p = g.tip(), at = g.tagAt();
       ok(p && (p.text || p.title), `nothing is said about ${name}`);
@@ -277,19 +301,20 @@ try {
     // one of the three is yours, picked blind. The right one: it comes up to your eyes, the other two turn over where they lie
     const up = g.pick(prizes[2]), shown = g.lying();
     ok(up && shown.length === PRIZES - 1, `after picking one: ${up ? 1 : 0} held up, ${shown.length} on the tray`);
-    ok(up && near(up.t, handPose(cam, 0, 1, true).t, 0.004), 'the card you picked is not held up to your eyes');
+    ok(up && near(up.t, heldPose(cam, PRIZE_HELD).t, 0.004), 'the card you picked is not held up to your eyes');
     ok(shown.every(n => near(n.t, [n.t[0], tray.t[1], tray.t[2]]) && near(n.r, tray.r, 0.01)), 'the two you did not pick do not lie flat on the tray');
     ok(shown.every(n => n.tint[0] < 0.8) && up.tint[0] === 1, 'the two you did not pick are as bright as yours');
     const what = g.hint(), names = new Set([g.tip()?.title]);
     ok(/^[А-Я]+( \d+)?: \S/.test(what), `nothing is said about the card you picked: "${what}"`);
     ok(g.tip()?.foot === ru['foot.new'] || g.tip()?.foot?.startsWith(ru['foot.have'].split('{')[0]), `the tag of the card held up ends with "${g.tip()?.foot}"`);
     ok(g.said() === ru['say.prizeOpen'].replace('{0}', what.split(':')[0]), `over the card held up the room says "${g.said()}"`);
-    ok(g.texts().filter(x => x === ru['prize.take']).length === 1, 'not exactly one stub beside the card');
+    ok(stubs.length === 1 && stubs[0].text === ru['prize.take'], `beside the card there is not one stub that files it, but ${stubs.map(b => b.text)}`);
     // what the card is lies on a slip beside it, and neither the slip nor the stub covers the two cards on the tray
     const corners = n => [[0, 0], [15, 0], [0, 21], [15, 21]].map(([u, v]) => g.onCard(n, u, v));
     const low = Math.max(...shown.flatMap(n => corners(n).map(p => p[1]))), cardBox = corners(up);
     ok(slips.length === 1 && slips[0].box === PRIZE_SLIP && tips.length === 0, `${slips.length} slips and ${tips.length} tags out with the pointer on nothing`);
-    ok(PRIZE_SLIP.y > low && H - 70 > low, `the slip or the stub lies over the cards on the tray (they reach ${low} px down)`);
+    ok(PRIZE_SLIP.y > low && PRIZE_STUB.y > low, `the slip or the stub lies over the cards on the tray (they reach ${low} px down)`);
+    ok(g.stub(ru['prize.take'])?.box.y === PRIZE_STUB.y && PRIZE_STUB.y >= PRIZE_SLIP.y + PRIZE_SLIP.h, 'the stub that files the card is not under its slip');
     ok(PRIZE_SLIP.x > Math.max(...cardBox.map(p => p[0])), 'the slip lies over the card it is about');
     // the other two say what they were and whose they are; a press on them takes nothing
     for (const n of shown) {
@@ -301,7 +326,7 @@ try {
       ok(g.mine() === up && g.lying().length === PRIZES - 1, 'a card you did not pick could be taken');
     }
     ok(names.size === PRIZES, `the three prizes are not three different kinds: ${[...names]}`);
-    g.click([300, 60], 0.3);                                                    // a press past the stub is no answer
+    g.click([W - 20, 60], 0.3);                                                 // a press past the stub is no answer
     g.click(ON_SLIP, 0.3);                                                      // and there is nothing to refuse it with
     ok(g.mine() === up && g.lying().length === PRIZES - 1, 'a press past the stub settled the card');
     g.hover(TAKE);
@@ -334,17 +359,24 @@ try {
         g.step(0.3);
         const tip = g.tip();
         ok(tip?.title === `«${nameOf(signs[k])}»` && /\d+-\d+/.test(tip.text) && tip.text.split('\n').length === 2, `door ${k} says "${g.hint()}"`);
-        ok(tip?.foot === ru['tip.click'].replace('{0}', ru['do.enter']), `the tag of door ${k} ends with "${tip?.foot}"`);
-        ok(g.tagAt().y >= 23 && g.tagAt().y + g.tagAt().h <= H, `the tag of door ${k} hangs off the screen or over the top line: ${JSON.stringify(g.tagAt())}`);
+        ok(tip?.foot === ru['tip.click'].replace('{0}', ru['do.enter']), `the slip of door ${k} ends with "${tip?.foot}"`);
+        // what is behind a door is read off the slip at the bottom of the corridor: no tag hangs over the doors
+        ok(tips.length === 0 && g.slip()?.box === ASK_SLIP && !g.stub(), `door ${k} under a mouse: ${tips.length} tags, ${slips.length} slips, ${stubs.length} stubs`);
+        ok(ASK_SLIP.y > dy + 40, `the slip lies over door ${k}`);
       }
     }
-    // every program's name, in either language, fits the plate it is written on
+    // every program's name, in either language, fits the plate it is written on — in two lines, if it is a long one
     {
-      const n = g.hall.node('door_sign_1'), a = n.aabb, xs = [a.min, a.max].map(c => g.hpx(mat4.transformPoint(n.world, c))[0]), plate = Math.abs(xs[1] - xs[0]);
-      for (const id of PROGRAMS) for (const d of [ru, en]) ok(FontRu.measure(d['prog.' + id]) <= plate - 4, `"${d['prog.' + id]}" is wider than the sign it is written on (${plate} px)`);
-      ok(new Set(open3.map(k => g.onSign(k)[1])).size === 1 && g.onSign(1)[1] > 30, `the signs do not hang in one row under the top line: ${open3.map(k => g.onSign(k))}`);
+      const n = g.hall.node('door_sign_1'), a = n.aabb, ends = [a.min, a.max].map(c => g.hpx(mat4.transformPoint(n.world, c)));
+      const plate = Math.abs(ends[1][0] - ends[0][0]), tall = Math.abs(ends[1][1] - ends[0][1]);
+      for (const id of PROGRAMS) for (const d of [ru, en]) {
+        const rows = (d['sign.' + id] ?? d['prog.' + id]).split('|');
+        ok(rows.every(r => FontRu.measure(r) <= plate - 4) && rows.length * 9 <= tall, `"${rows.join(' / ')}" does not fit the sign it is written on (${plate}x${tall} px)`);
+      }
+      ok(new Set(open3.map(k => g.onSign(k)[1])).size === 1 && g.onSign(1)[1] > 40, `the signs do not hang in one row under what is said: ${open3.map(k => g.onSign(k))}`);
+      ok(open3.every(k => g.signLines(k).length && g.signLines(k).length <= 2), 'a sign is blank, or has more than two lines on it');
     }
-    g.click([g.onDoor(0)[0] + 50, g.onDoor(0)[1]], 0.4);                         // the wall between two doors is no door
+    g.click([(g.onDoor(0)[0] + g.onDoor(1)[0]) >> 1, g.onDoor(0)[1]], 0.4);      // the wall between two doors is no door
     ok(g.inHall() && g.doors().length === DOORS, 'a press on the wall led somewhere');
     const picked = signs[2], look = LOOKS[picked];
     g.click(g.onDoor(2), 0.3);
@@ -352,7 +384,8 @@ try {
     ok(Math.abs(g.hall.node('door_2').r[1]) > 0.5 && Math.abs(g.hall.node('door_1').r[1]) < 0.01, 'the door you pressed did not swing in, or another did');
     g.away();
     g.step(4);
-    ok(!g.inHall() && g.status().includes(`«${nameOf(picked)}»`), `behind the door of "${picked}" the status reads "${g.status()}"`);
+    g.hush();
+    ok(!g.inHall() && g.foe() === nameOf(picked), `behind the door of "${picked}" the room says "${g.said()}"`);
     ok(g.held().length >= 4, 'no hand in the room behind the door');             // four with a program that cuts the hand
     ok(lamp(0) === m.lamp_green && blinks(1), 'the route did not move on to the second shift');
     // the room is done up for the program: cloth, paint, wood, the lamp in the corner — and the machine itself
@@ -405,15 +438,18 @@ try {
     g.click(g.at(offers[3].name), 0.4);
     const pile = g.s3.nodesWith('pile_');
     ok(pile.length === deck, `${pile.length} cards laid out for a write-off, the deck has ${deck}`);
-    const { scale } = gridLayout(deck, 0.96);
+    const { scale } = gridLayout(deck, 0.55);
     ok(pile.every(n => Math.abs(n.s[0] - scale) < 1e-6), 'the cards of the grid have the wrong size');
     const boxes = pile.map(n => [g.onCard(n, 0, 0), g.onCard(n, 15, 21)]);
-    ok(boxes.every(([a, b]) => a[0] >= 0 && b[0] <= W && a[1] >= 22 && b[1] <= H - 36), 'the grid does not fit between the title and the buttons');
+    const under = [ru['scrap.confirm'].replace('{0}', 2), ru['scrap.cancel']].map(text => g.stub(text));
+    ok(under.every(Boolean) && under[0].look.faded && !under[1].look.faded, 'under the grid there are not two stubs: one that waits for a card and one that calls it off');
+    ok(boxes.every(([a, b]) => a[0] >= 0 && b[0] <= W && a[1] >= 26 && b[1] <= under[0].box.y - 2), 'the grid does not fit between the title and the buttons');
     ok(boxes.every(([a, b]) => b[0] - a[0] >= 24), 'the cards of the grid are too small to read');
     const home = [...pile[5].t];
     g.click(g.onCard(pile[5], 7.5, 10.5), 0.2);
     ok(!near(pile[5].t, home, 0.01), 'a card of the grid cannot be pulled out');
-    g.click([233, H - 27], 0.3);
+    ok(g.stub(ru['scrap.confirm'].replace('{0}', 2))?.look.faded === false, 'the stub that writes the card off does not wake up once a card is pulled out');
+    g.click(g.onStub(ru['scrap.cancel']), 0.3);
     ok(g.s3.nodesWith('pile_').length === 0, 'the grid stays after cancelling');
     console.log(`hatch: 4 goods, write-off grid of ${deck} cards ${boxes[0][1][0] - boxes[0][0][0]} px wide, pulled out, cancelled`);
   }
@@ -424,7 +460,7 @@ try {
     g.step(3);
     const hatchOpen = () => g.s3.nodesWith('offer_').some(n => n.visible);
     let hatches = 0, turns = 0, prizes = 0, halls = 0;
-    const kinds = new Set(), met = [], status = () => g.status().match(/«(.+)»/)?.[1];
+    const kinds = new Set(), met = [], status = () => { g.hush(); return g.foe(); };
     while (!g.left.length && turns++ < 160) {
       if (g.inHall()) {                                                          // the corridor: read the signs, walk into one of the rooms
         const open = g.doors(), signs = open.map(k => g.signOf(k)), last = halls === SHIFTS - 2;
@@ -457,7 +493,7 @@ try {
         continue;
       }
       if (hatchOpen()) { hatches++; g.click(g.at('hatch_bell'), 0.2); g.step(3); continue; }
-      if (!g.held().length) { g.click([160, 8], 0.3); g.step(1); continue; }       // between shifts, or the quarter is over
+      if (!g.held().length) { g.click([W >> 1, 8], 0.3); g.step(1); continue; }    // between shifts, or the quarter is over
       for (let k = 0; k < 2 && g.held().length; k++) g.click(g.onCard(g.held()[0]));
       g.click(g.at('btn_start'), 0.2);
       g.step(10);
@@ -564,33 +600,54 @@ try {
     ok(g.sheet()?.title === ru['order.title'] && g.sheet().lines.length >= 10, 'a first night does not begin with the order');
     ok(g.sheet()?.lines.every(l => !/\{\d\}/.test(l)), 'the order has a hole in it');
     ok(g.cards().length === 0, 'the shift went on while the order was being read');
-    g.tap([160, 120], 0.2);
+    ok(g.sheet().lines.includes(ru['order.mouse']) && !g.sheet().lines.includes(ru['order.touch']), 'the order does not tell a mouse how to read a card');
+    g.tap(MIDDLE, 0.2);
     ok(!g.sheet(), 'a touch does not put the order down');
     g.step(3);
     ok(g.held().length === 5, 'no hand after the order was read');
     ok(!open({}, { order: true, runs: 2 }).sheet(), 'the order is pushed at someone who has a quarter behind them');
 
-    // a finger looks first: the tag comes out and the card stays; the second touch plays it
+    // on a first night a finger is told, where the program's name would stand, how to read a card
+    ok(g.until(() => g.said() === ru['hint.touch']), `a finger on its first night is told "${g.said()}"`);
+    ok(g.texts().includes(ru['cap.start']) && g.texts().includes(ru['cap.discard']), 'the button and the key have no words on them');
+
+    // a finger kept down reads: the card rises, its tag comes out, and letting go plays nothing
     const first = g.held()[1], spot = g.onCard(first);
-    g.tap(spot, 0.6);
-    ok(g.held().length === 5 && g.placed().length === 0, 'the first touch of a card played it');
-    ok(near(first.t, handPose(cam, 1, 5, true).t, 0.004), 'the touched card did not rise out of the hand');
-    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.play']), `a touched card's tag ends with "${g.tip()?.foot}"`);
-    g.tap(spot, 0.5);
-    ok(g.held().length === 4 && g.placed().length === 1, 'the second touch of a card did not play it');
-    ok(!g.tip(), 'the tag stays out after the card was played');
-    g.tap(g.onCard(g.held()[0]), 0.3);
-    g.tap(g.onCard(g.held()[3]), 0.3);
-    ok(g.held().length === 4 && g.placed().length === 1, 'two cards touched once each, and one of them was played');
-    // the button too: one touch reads it, the next presses it
+    g.hold(spot, 0.6);
+    ok(near(first.t, handPose(cam, 1, 5, true).t, 0.004), 'the card under a finger did not rise out of the hand');
+    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.play']), `the tag of a card under a finger ends with "${g.tip()?.foot}"`);
+    const hung = g.tagAt();
+    ok(hung && hung.above && hung.x >= 0 && hung.x + hung.w <= W && hung.y >= 12, `the tag of a card under a finger is at ${JSON.stringify(hung)}`);
+    g.lift(0.5);
+    ok(g.held().length === 5 && g.placed().length === 0, 'a finger that was only reading played the card');
+    // a quick touch plays it at once: no second touch is asked for
+    g.tap(g.onCard(g.held()[1]), 0.5);
+    ok(g.held().length === 4 && g.placed().length === 1, 'a quick touch of a card did not play it');
+    ok(tips.length === 0, 'a tag is out after the card was played with a quick touch');
+    g.tap(g.onCard(g.placed()[0], 7.5, 10.5), 0.5);
+    ok(g.held().length === 5 && g.placed().length === 0, 'a quick touch of a card on the table did not take it back');
+    g.tap(g.onCard(g.held()[0]), 0.4);
+    g.tap(g.onCard(g.held()[0]), 0.4);
+    ok(g.held().length === 3 && g.placed().length === 2, 'two cards touched once each, and not both of them were played');
+    // under a finger the two stands read out whole: the route of the quarter, and the modules
+    g.hold(g.at('route_lamp_3'), 0.5);
+    ok(g.tip()?.title === ru['route.title'] && g.tip().text.split('\n').length === SHIFTS && g.tip().text.includes(ru['prog.committee']), `the route under a finger says "${g.hint()}"`);
+    ok(g.tagAt() && g.tagAt().x >= 0 && g.tagAt().x + g.tagAt().w <= W && g.tagAt().y + g.tagAt().h <= H, 'the route read out whole does not fit the screen');
+    g.lift();
+    g.hold(g.at('toggle_nut_2'), 0.5);
+    ok(g.tip()?.title === ru['mods.title'] && g.tagAt().x + g.tagAt().w <= W, `the modules under a finger say "${g.hint()}"`);
+    g.lift();
+    ok(g.held().length === 3 && g.placed().length === 2, 'reading the stands moved a card');
+    // the button: a finger kept on it reads it, a quick touch presses it
     const foes = () => g.s3.nodesWith('foe_').filter(n => /^foe_\d+$/.test(n.name)).map(n => n.name).join();
     let before = foes();
-    g.tap(g.at('btn_start'), 0.4);
-    ok(g.placed().length === 1 && g.tip()?.title === tipOf(ru['hint.start']).title, `the first touch of the button launched the turn ("${g.hint()}")`);
-    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.launch']), `the button's tag ends with "${g.tip()?.foot}"`);
+    g.hold(g.at('btn_start'), 0.5);
+    ok(g.tip()?.title === tipOf(ru['hint.start']).title && g.tip().foot === ru['tip.tap'].replace('{0}', ru['do.launch']), `the button under a finger says "${g.hint()}" / "${g.tip()?.foot}"`);
+    g.lift(0.4);
+    ok(g.placed().length === 2 && foes() === before, 'a finger that was reading the button launched the turn');
     g.tap(g.at('btn_start'), 0.2);
     g.step(9);
-    ok(g.held().length === 5 && g.placed().length === 0 && foes() !== before, 'the second touch of the button did not launch the turn');
+    ok(g.held().length === 5 && g.placed().length === 0 && foes() !== before, 'a quick touch of the button did not launch the turn');
 
     // a turn with no cards: asked once, played on the second press
     g.away();
@@ -609,7 +666,7 @@ try {
     ok(pile.length === size, `${pile.length} cards spread out, the deck has ${size}`);
     ok(g.held().length === 0, 'the hand is in the way of the spread deck');
     ok(g.said() === ru['say.deck'].replace('{0}', size), `over the spread deck: "${g.said()}"`);
-    ok(pile.filter(n => n.tint[0] < 0.5).length === 1, `${pile.filter(n => n.tint[0] < 0.5).length} cards lie dark, one was played`);
+    ok(pile.filter(n => n.tint[0] < 0.5).length === 2, `${pile.filter(n => n.tint[0] < 0.5).length} cards lie dark, two were played`);
     const boxes = pile.map(n => [g.onCard(n, 0, 0), g.onCard(n, 15, 21)]);
     ok(boxes.every(([a, b]) => a[0] >= 0 && b[0] <= W && a[1] >= 22 && b[1] <= H), 'the spread deck does not fit the screen');
     g.hover(g.onCard(pile[0], 7.5, 10.5));
@@ -617,13 +674,27 @@ try {
     ok(g.tip()?.title && g.tip().text, 'a card of the spread deck has no tag');
     g.click(g.onCard(pile[0], 7.5, 10.5), 0.3);
     ok(g.s3.nodesWith('pile_').length === size, 'a click on a card put the deck away');
-    g.click([160, H - 6], 0.4);
+    ok(g.stub(ru['deck.close'])?.box === undefined || g.stub(ru['deck.close']).box.y === DECK_STUB.y, 'the stub that puts the deck away is not where it is kept');
+    ok(boxes.every(([, b]) => b[1] <= DECK_STUB.y - 2), 'the spread deck lies on the stub that puts it away');
+    g.click([W >> 1, H - 4], 0.4);
     ok(g.s3.nodesWith('pile_').length === 0 && g.held().length === 5, 'the deck was not put away, or the hand did not come back');
+    // a finger: a touch of the stack spreads it, a finger kept on a card reads it, the stub puts it all away
+    g.tap(g.at('deck'), 0.5);
+    pile = g.s3.nodesWith('pile_');
+    ok(pile.length === size, 'a touch of the stack did not spread the deck');
+    g.hold(g.onCard(pile[3], 7.5, 10.5), 0.5);
+    ok(g.tip()?.title && g.tip().text, 'a card of the spread deck says nothing under a finger');
+    g.lift();
+    g.tap(g.onCard(pile[3], 7.5, 10.5), 0.3);
+    ok(g.s3.nodesWith('pile_').length === size, 'a touch of a card put the deck away');
+    g.tap(g.onStub(ru['deck.close']), 0.4);
+    ok(g.s3.nodesWith('pile_').length === 0 && g.held().length === 5, 'the stub did not put the deck away');
+    g.away();
 
     // the clipboard holds the order for whoever wants to read it again
     g.click(g.at('clipboard'), 0.5);
     ok(g.sheet()?.title === ru['order.title'], 'the clipboard does not show the order');
-    g.click([160, 120], 0.3);
+    g.click(MIDDLE, 0.3);
     ok(!g.sheet() && g.held().length === 5, 'the order cannot be put down again');
 
     // carbon paper has no number and says what it has turned into; the forecast display takes its number apart
@@ -656,49 +727,103 @@ try {
     ok(g.said() === line, `with a program that has a trait the top line reads "${g.said()}"`);
     g = open();
     g.step(9);
-    ok(g.said() === '', `with a plain program the top line reads "${g.said()}"`);
+    ok(g.said() === `«${ru['prog.ledger']}»`, `with a plain program the top line reads "${g.said()}"`);
 
-    // a finger at the prize: a touch lifts a card and says what a second touch will do
+    // a finger at the prize: kept on a card it reads what a touch will do; a quick touch picks the card
     g = open({ prize: true });
     g.step(1.5);
     const at = g.onCard(g.prizes()[1], 7.5, 10.5);
-    g.tap(at, 0.5);
-    ok(g.lying().length === PRIZES && !g.mine() && g.said() === ru['say.prize'], 'the first touch of a prize picked it');
-    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.pick']), `a touched prize ends its tag with "${g.tip()?.foot}"`);
+    g.hold(at, 0.5);
+    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.pick']), `a prize under a finger ends its tag with "${g.tip()?.foot}"`);
+    g.lift(0.5);
+    ok(g.lying().length === PRIZES && !g.mine() && g.said() === ru['say.prize'], 'a finger that was reading a prize picked it');
     g.tap(at, 0.2);
     g.step(1.4);
-    ok(g.mine() && g.tip()?.title && g.tip().text, `after the second touch the card held up says "${g.hint()}"`);
-    const taken = g.tip()?.title;
-    // a touch of a card you did not get reads it; another touch of it takes nothing
+    ok(g.mine() && g.slip()?.box === PRIZE_SLIP && g.slip().tip.title && g.slip().tip.text, `after a quick touch the card held up says "${g.hint()}"`);
+    const taken = g.slip()?.tip.title;
+    // a finger on a card you did not get reads it; a touch of it takes nothing
     const other = g.onCard(g.lying()[0], 7.5, 10.5);
-    g.tap(other, 0.4);
-    ok(g.mine() && g.tip()?.foot === ru['foot.missed'], `a touched card you did not pick ends its tag with "${g.tip()?.foot}"`);
+    g.hold(other, 0.4);
+    ok(g.mine() && tips[0]?.tip.foot === ru['foot.missed'], `a card you did not pick ends its tag with "${tips[0]?.tip.foot}"`);
+    g.lift();
     g.tap(other, 0.3);
-    g.tap([300, 60], 0.3);
+    g.tap([W - 20, 60], 0.3);
     ok(g.mine() && g.lying().length === PRIZES - 1, 'a touch past the stub settled the card');
     g.tap(TAKE, 0.2);                                                           // the stub says what it does: one touch is enough
     g.step(0.8);
     ok(!g.mine() && g.said().startsWith(ru['say.prizeTaken'].split('{')[0]), `after a touch of the stub the room says "${g.said()}"`);
     g.step(5);
-    ok(g.prizes().length === 0 && g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after the card went into the deck');
-    // …and at the hatch: a touch of the bell reads it, the next rings it
+    const shelf = () => g.s3.nodesWith('offer_').filter(n => n.visible);
+    ok(g.prizes().length === 0 && shelf().length === 4, 'the hatch did not open after the card went into the deck');
+
+    // at the hatch nothing can be taken back, so a finger points first: the slip at the bottom says what the
+    // thing is, the stub under it — what a press does; the stub, or one more touch of the thing, does it.
+    // Here the purse is empty: what you cannot pay for says so on its slip, its stub is faded and sells nothing
+    const purse = () => Number(g.status().match(/(\d+)$/)?.[1]);
+    {
+      const dear = shelf()[0];
+      g.tap(g.at(dear.name), 0.4);
+      ok(purse() === 0 && tips.length === 0 && g.slip()?.box === ASK_SLIP && /\d+/.test(g.slip().tip.foot ?? ''), `a card beyond your means: ${tips.length} tags, the slip ends with "${g.slip()?.tip.foot}"`);
+      ok(g.stub()?.box.y === ASK_STUB.y && g.stub().look.faded, `the stub of a card beyond your means is ${g.stub()?.look.faded ? 'faded' : 'awake'}`);
+      g.tap(g.onStub(), 0.5);
+      ok(shelf().includes(dear) && shelf().length === 4, 'a faded stub sold the card');
+    }
+    // the bell: pointed at, then pressed a second time — that closes the hatch as the stub would
     g.tap(g.at('hatch_bell'), 0.4);
-    ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4 && g.tip()?.title === tipOf(ru['hint.bell']).title, 'the first touch of the bell closed the hatch');
+    ok(shelf().length === 4 && g.slip()?.tip.title === tipOf(ru['hint.bell']).title && g.stub()?.text === ru['do.close'] && !g.stub().look.faded, 'the first touch of the bell closed the hatch');
     g.tap(g.at('hatch_bell'), 0.2);
     g.step(3);
     ok(g.inHall(), 'the second touch of the bell did not close the hatch');
-    // …and in the corridor: a touch of a door reads it, the next one walks in
+    // …and in the corridor: a touch of a door says what is behind it, the stub walks in
     g.tap(g.onDoor(1), 0.4);
-    ok(g.inHall() && g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.enter']) && Math.abs(g.hall.node('door_1').r[1]) < 0.01, `the first touch of a door: "${g.tip()?.foot}"`);
-    g.tap(g.onDoor(1), 0.2);
+    ok(g.inHall() && Math.abs(g.hall.node('door_1').r[1]) < 0.01, 'the first touch of a door opened it');
+    ok(g.slip()?.box === ASK_SLIP && /\d+-\d+/.test(g.slip().tip.text) && !g.slip().tip.foot && g.stub()?.text === ru['do.enter'], `a door pointed at: "${g.hint()}", the stub "${g.stub()?.text}"`);
+    g.tap(g.onDoor(0), 0.4);
+    ok(g.inHall() && Math.abs(g.hall.node('door_0').r[1]) < 0.01 && g.slip().tip.title === `«${nameOf(g.signOf(0))}»`, 'a touch of another door walked in, or did not move the slip');
+    g.tap(g.onStub(ru['do.enter']), 0.2);
+    g.step(0.6);
+    ok(Math.abs(g.hall.node('door_0').r[1]) > 0.5, 'the stub did not open the door pointed at');
     g.step(4.5);
-    ok(!g.inHall() && g.held().length >= 4, 'the second touch of a door did not lead into the room');
-    console.log(`order read and put down; a finger looks first and presses second (cards, button, prize ${taken}, bell); empty turn played; deck of ${size} spread; "${formula}"`);
+    ok(!g.inHall() && g.held().length >= 4, 'the stub of a door did not lead into the room');
+    // a finger held on the «СБРОС» key reads it; with no card on the table a touch of it swaps nothing
+    g.hold(g.at('key_7'), 0.5);
+    ok(g.tip()?.foot === ru['tip.tap'].replace('{0}', ru['do.discard']), `the key under a finger ends its tag with "${g.tip()?.foot}"`);
+    g.lift();
+    // …and with coupons in the purse: point at a card, at another thing, at nothing — and only then buy it with the stub
+    g = open({ shop: true });
+    g.step(3);
+    const had = purse(), card = shelf()[0];
+    g.tap(g.at(card.name), 0.4);
+    ok(shelf().length === 4 && purse() === had, 'the first touch of a card on the shelf bought it');
+    ok(tips.length === 0 && g.slip()?.box === ASK_SLIP && g.slip().tip.title && !g.slip().tip.foot, `a card pointed at: ${tips.length} tags, the slip ends with "${g.slip()?.tip.foot}"`);
+    const cost = Number(g.stub()?.text.match(/(\d+)$/)?.[1]);
+    ok(g.stub()?.box.y === ASK_STUB.y && g.stub().text === ru['do.buy'].replace('{0}', cost) && !g.stub().look.faded, `under the slip of a card: "${g.stub()?.text}"`);
+    g.tap(g.at('hatch_reroll'), 0.4);                                           // pointing at another thing moves the slip, and buys nothing
+    ok(shelf().length === 4 && purse() === had && g.slip()?.tip.title === tipOf(ru['hint.reroll']).title && g.stub()?.text === ru['do.reroll'].replace('{0}', 1), `the swap key pointed at: "${g.stub()?.text}"`);
+    g.tap([W >> 1, ASK_SLIP.y + 20], 0.3);                                       // a touch of the slip itself lets go of the thing
+    ok(!g.stub() && purse() === had, 'a touch past the thing pointed at pressed it, or left its stub out');
+    g.tap(g.at(card.name), 0.4);
+    g.tap(g.onStub(), 0.2);
+    g.step(0.8);
+    ok(shelf().length === 3 && purse() === had - cost, `the stub did not buy the card: ${shelf().length} goods, ${purse()} coupons of ${had}`);
+    ok(!g.stub(), 'the stub stays out after the card was bought');
+    g.tap(g.at(shelf()[0].name), 0.4);                                          // one more touch of the thing pointed at does what the stub would
+    const next = Number(g.stub()?.text.match(/(\d+)$/)?.[1]), left = purse();
+    g.tap(g.at(shelf()[0].name), 0.2);
+    g.step(0.8);
+    ok(shelf().length === 2 && purse() === left - next, 'a second touch of the thing pointed at did not buy it');
+    // a finger kept on a thing of the shelf reads it and buys nothing, however long it stays
+    const third = shelf()[0], purse3 = purse();
+    g.hold(g.at(third.name), 0.8);
+    ok(g.slip()?.box === ASK_SLIP && !g.stub(), 'a finger kept on a thing: no slip for it, or a stub under the finger');
+    g.lift(0.4);
+    ok(shelf().includes(third) && purse() === purse3 && g.stub(), 'a finger that was reading bought the thing, or the stub did not come out when it was lifted');
+    console.log(`order read and put down; a finger kept down reads, a quick touch presses (cards, stands, button, prize ${taken}); a purchase and a door are pointed at and pressed with a stub; empty turn played; deck of ${size} spread; "${formula}"`);
   }
 
   // ── 9. the personnel office: a slip of paper under the list says what a perk gives ──
   {
-    const { YardScene, PERK_SLIP } = await import('../src/scenes/YardScene.js');
+    const { YardScene, PERK_SLIP, PERK_STUB, ROW_H } = await import('../src/scenes/YardScene.js');
     const { PERKS, perkPrice, maxHp } = await import('../src/game/Rules.js');
     const yard = await loadGlb('art/yard.glb'), KEY = 'tiny-third-shift/save-v1';
     const office = save => {
@@ -709,12 +834,13 @@ try {
       const scene = new YardScene({ renderer: screen, pointer, assets: { yard }, debug: {}, sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto() {} }, 'perks');
       scene.init();
       const o = {
-        frame() { slips = []; lines = []; scene.update(1 / 60); scene.render(screen); },
+        frame() { slips = []; lines = []; stubs = []; scene.update(1 / 60); scene.render(screen); },
+        stub: () => stubs[0] ?? null,
         slip: () => slips[0]?.tip ?? null,
         /** The middle of a perk's row: found by where its name is typed. */
-        row(id) { o.frame(); return [100, lines.find(l => l.text === ru['perk.' + id] && !l.onPaper).y + 3]; },
+        row(id) { o.frame(); return [W >> 1, lines.find(l => l.text === ru['perk.' + id] && !l.onPaper).y + 3]; },
         point([x, y]) { Object.assign(pointer, { inside: true, x, y, touch: false }); o.frame(); },
-        press([x, y], touch = false) { Object.assign(pointer, { inside: true, x, y, touch }); clicks.push({ x, y, touch }); o.frame(); o.frame(); },
+        press([x, y], touch = false) { Object.assign(pointer, { inside: true, x, y, touch }); clicks.push({ x, y, touch, held: 0.08, moved: 0 }); o.frame(); o.frame(); },
         saved: () => JSON.parse(store.get(KEY)),
       };
       o.frame();
@@ -725,7 +851,8 @@ try {
     let o = office({ seniority: price + 1, perks: {} });
     ok(o.slip()?.title === ru['perks.aboutTitle'] && o.slip().foot === ru['perks.hover'], `with nothing pointed at the slip says "${o.slip()?.title}"`);
     const back = lines.find(l => l.text === ru['menu.back']), box = slips[0].box;
-    ok(box === PERK_SLIP && box.y + box.h + 2 <= back.y - 4, 'the slip lies on the button under it');
+    ok(box === PERK_SLIP && PERK_STUB.y + PERK_STUB.h + 2 <= back.y - 8, 'the slip or its stub lies on the button under it');
+    ok(ROW_H >= 22 && !o.stub(), `the rows are ${ROW_H} px tall; a stub is out for a mouse`);
     ok(PERKS.every(p => lines.some(l => l.text === ru['perk.' + p.id] && !l.onPaper && l.y + 9 <= box.y)), 'a row of the list is under the slip, or missing');
     o.point(o.row('tough'));
     let slip = o.slip();
@@ -740,18 +867,29 @@ try {
     o.press(o.row('tough'));
     ok(o.saved().perks.tough === 1, 'a perk was bought on credit');
 
-    // a finger: the first touch of a row brings up its slip, the second buys
+    // a finger: a touch of a row picks it — its slip comes up, and under the slip the stub that takes the perk
     o = office({ seniority: 9, perks: { union: 1 } });
+    const on = b => [b.x + (b.w >> 1), b.y + (b.h >> 1)], cost = id => perkPrice(PERKS.find(p => p.id === id), o.saved().perks);
     o.press(o.row('pack'), true);
-    ok(!o.saved().perks.pack && o.slip()?.title === ru['perk.pack'], 'the first touch of a row bought the perk');
-    ok(o.slip().foot === ru['tip.tap'].replace('{0}', ru['perks.do'].replace('{0}', perkPrice(PERKS.find(p => p.id === 'pack'), {}))), `a touched perk ends its slip with "${o.slip().foot}"`);
+    ok(!o.saved().perks.pack && o.slip()?.title === ru['perk.pack'], 'a touch of a row bought the perk');
+    ok(o.slip().foot === undefined && o.stub()?.box.y === PERK_STUB.y && o.stub().text === ru['perks.do'].replace('{0}', cost('pack')) && !o.stub().look.faded, `a perk picked: the slip ends with "${o.slip().foot}", the stub says "${o.stub()?.text}"`);
+    o.press(o.row('pack'), true);
+    ok(!o.saved().perks.pack, 'a second touch of the row bought the perk: that is what the stub is for');
     o.press(o.row('blat'), true);
     ok(!o.saved().perks.blat && !o.saved().perks.pack && o.slip()?.title === ru['perk.blat'], 'a touch of another row bought something');
-    o.press(o.row('blat'), true);
-    ok(o.saved().perks.blat === 1, 'the second touch of a row did not buy the perk');
+    const paid = cost('blat');
+    o.press(on(PERK_STUB), true);
+    ok(o.saved().perks.blat === 1 && o.saved().seniority === 9 - paid, `the stub did not take the perk: ${JSON.stringify(o.saved().perks)}, seniority ${o.saved().seniority}`);
+    ok(o.slip()?.title === ru['perk.blat'] && o.slip().num === ru['perks.level'].replace('{0}', 1).replace('{1}', PERKS.find(p => p.id === 'blat').max), 'the perk taken is no longer the one picked');
     o.press(o.row('union'), true);
-    ok(o.slip()?.foot === ru['perks.owned'], `a perk held in full ends its slip with "${o.slip()?.foot}"`);
-    console.log(`personnel office: slip under the list, «${ru['perk.tough']}» read (${hp(0)} → ${hp(1)}) and bought, a finger reads first and buys second`);
+    ok(o.slip()?.foot === ru['perks.owned'] && !o.stub(), `a perk held in full ends its slip with "${o.slip()?.foot}", and has ${o.stub() ? 'a' : 'no'} stub`);
+    // one beyond your means: the slip says what is missing, the stub is faded and takes nothing
+    o = office({ seniority: 0, perks: {} });
+    o.press(o.row('tough'), true);
+    ok(o.slip()?.foot === ru['perks.poor'].replace('{0}', price).replace('{1}', 0) && o.stub()?.look.faded, `a perk beyond your means: "${o.slip()?.foot}", the stub ${o.stub()?.look.faded ? 'faded' : 'awake'}`);
+    o.press(on(PERK_STUB), true);
+    ok(!o.saved().perks.tough, 'a faded stub gave the perk away');
+    console.log(`personnel office: slip under the list, «${ru['perk.tough']}» read (${hp(0)} → ${hp(1)}) and bought; a finger picks a row and takes the perk with the stub`);
   }
 
   // ── 10. a turn counted on the table, card by card; coupons on the counter ──
@@ -810,7 +948,8 @@ try {
     ok(have > 0 && g.texts().includes(purse(have)), `no coupons on the counter: ${g.texts().join(' | ')}`);
     const row = lines.find(l => l.text === purse(have));
     const tags = lines.filter(l => !l.onPaper && l !== row && l.y > 12 && (/^\d+$/.test(l.text) || [ru['shop.tagMod'], ru['shop.tagScrap']].some(k => l.text.startsWith(k.split('{')[0]))));
-    ok(tags.length === 5 && tags.every(l => l.y < row?.y), `${tags.length} price tags over the counter (4 goods and the swap), the purse at ${row?.y}`);
+    ok(tags.length === 5 && tags.filter(l => l.y < row?.y).length === 4 && tags.filter(l => l.y > row?.y).length === 1,
+      `${tags.length} price tags (4 goods over the counter, the swap on its key under it), the purse at ${row?.y}`);
     g.hover(g.at(goods()[0].name));
     g.step(0.2);
     const paid = Number(g.tip()?.foot?.match(/(\d+)$/)?.[1]);
@@ -904,13 +1043,15 @@ try {
     g.step(2);
     ok(g.inHall() && g.doors().length === 1 && g.signOf(1) === 'committee', `?hall&shift=${SHIFTS - 1}: doors ${g.doors()}, the sign "${g.signOf(1)}"`);
     g.enter(1);
-    ok(!g.inHall() && g.status().includes(`«${ru['prog.committee']}»`) && g.status().includes(ru['status.shift'].replace('{0}', SHIFTS).replace('{1}', SHIFTS)), `behind the last door: "${g.status()}"`);
+    g.hush();
+    ok(!g.inHall() && g.foe() === ru['prog.committee'] && g.status().includes(ru['status.shift'].replace('{0}', SHIFTS).replace('{1}', SHIFTS)), `behind the last door: "${g.status()}" / "${g.said()}"`);
     ok(g.s3.nodesWith('acc_third').every(n => n.visible) && near(g.s3.node('desk_baize').override.color, LOOKS.committee.baize), 'the commission sits in a room like any other');
     for (const id of PROGRAMS) {
       g = open({ prog: id, shift: 5 });
       g.step(3);
       const look = LOOKS[id], cloth = g.s3.node('desk_baize').override;
-      ok(g.status().includes(`«${nameOf(id)}»`) && g.held().length >= 4, `?prog=${id}: "${g.status()}", ${g.held().length} cards`);
+      g.hush();
+      ok(g.foe() === nameOf(id) && g.held().length >= 4, `?prog=${id}: "${g.said()}", ${g.held().length} cards`);
       ok(id === 'ledger' ? cloth === null : near(cloth.color, look.baize), `?prog=${id}: the cloth is not this room's`);
       ok(g.s3.nodesWith('mouth_lamp_').filter(n => n.visible).length === look.mouth && ['visor', 'third', 'horns'].every(key => g.s3.nodesWith('acc_' + key).every(n => n.visible === look.extra.includes(key))), `?prog=${id}: the machine is not built its way`);
     }

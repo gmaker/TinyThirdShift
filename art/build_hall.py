@@ -1,10 +1,11 @@
 """Коридор между сменами «Третьей смены»: три двери, за каждой — свой кабинет со своей программой.
 
 Запуск:  blender --background --python build_hall.py
-Создаёт рядом: hall.blend, hall.glb, preview_hall_320.png / _x3.png (три двери на выбор),
+Создаёт рядом: hall.blend, hall.glb, preview_hall_240.png / _x3.png (три двери на выбор),
                preview_hall_open_*.png (средняя открыта), preview_hall_last_*.png (открыта одна — комиссия)
 
 Единицы — метры, Z вверх, игрок смотрит по +Y на стену с дверями (её лицо — плоскость y = 0).
+Кадр вертикальный, 240 x 426: двери стоят тесно, во всю ширину кадра, под ними — место для бумажки о кабинете.
 Имена — договор с игрой (src/scenes/Hall.js):
   door_N          петля двери: пустышка, игра вращает её вокруг вертикали, дверь уходит внутрь
   door_N_leaf     полотно: игра красит его в цвет кабинета (src/game/Looks.js)
@@ -127,7 +128,7 @@ def empty(name, loc, rot=(0, 0, 0), parent=None):
 
 # ── коридор ───────────────────────────────────────────────────────────────
 HX, HY, HH = 5.0, 5.2, 3.0                         # полуширина вдоль стены, глубина от стены к зрителю, высота
-PITCH, DW, DH = 1.75, 0.95, 2.05                   # шаг дверей, проём
+PITCH, DW, DH = 1.18, 0.95, 2.05                   # шаг дверей, проём
 DX = [(k - (DOORS - 1) / 2) * PITCH for k in range(DOORS)]
 WT = 0.26                                          # толщина стены
 
@@ -187,23 +188,24 @@ for k, x in enumerate(DX):
             fit.append(((0.02, 0.008, 0.02), (cx, -0.028, z), 'brass'))
     multi(f'door_{k}_fit', fit, parent=hinge)
     # что за дверью: тёплый свет кабинета и тень машины с двумя глазами
-    multi(f'door_inside_{k}', [((2.6, 0.02, 2.6), (x, 1.9, 1.3), 'room_glow'),
-                               ((2.6, 1.7, 0.02), (x, 1.05, 0.0), 'floor_b'),
-                               ((0.02, 1.7, 2.6), (x - 1.3, 1.05, 1.3), 'room_dark'), ((0.02, 1.7, 2.6), (x + 1.3, 1.05, 1.3), 'room_dark'),
+    RW = PITCH - 0.04                               # кабинеты стоят вплотную: каждый не шире шага дверей
+    multi(f'door_inside_{k}', [((RW, 0.02, 2.6), (x, 1.9, 1.3), 'room_glow'),
+                               ((RW, 1.7, 0.02), (x, 1.05, 0.0), 'floor_b'),
+                               ((0.02, 1.7, 2.6), (x - RW / 2, 1.05, 1.3), 'room_dark'), ((0.02, 1.7, 2.6), (x + RW / 2, 1.05, 1.3), 'room_dark'),
                                ((0.62, 0.3, 0.50), (x, 1.5, 1.22), 'room_dark'), ((0.16, 0.3, 0.75), (x, 1.5, 0.60), 'room_dark'),
-                               ((1.25, 0.5, 0.06), (x, 1.2, 0.80), 'room_dark'), ((0.10, 0.4, 0.8), (x - 0.5, 1.2, 0.4), 'room_dark'),
-                               ((0.10, 0.4, 0.8), (x + 0.5, 1.2, 0.4), 'room_dark'),
+                               ((1.00, 0.5, 0.06), (x, 1.2, 0.80), 'room_dark'), ((0.10, 0.4, 0.8), (x - 0.42, 1.2, 0.4), 'room_dark'),
+                               ((0.10, 0.4, 0.8), (x + 0.42, 1.2, 0.4), 'room_dark'),
                                ((0.05, 0.02, 0.05), (x - 0.14, 1.34, 1.30), 'lamp_amber'), ((0.05, 0.02, 0.05), (x + 0.14, 1.34, 1.30), 'lamp_amber')])
-    # табличка: игра пишет на ней название программы
-    box(f'door_sign_{k}_frame', (1.60, 0.02, 0.30), (x, -0.012, 2.34), 'sign_frame')
-    box(f'door_sign_{k}', (1.54, 0.02, 0.24), (x, -0.024, 2.34), 'sign')
+    # табличка: игра пишет на ней название программы, длинное — в две строки
+    box(f'door_sign_{k}_frame', (1.08, 0.02, 0.40), (x, -0.012, 2.35), 'sign_frame')
+    box(f'door_sign_{k}', (1.02, 0.02, 0.34), (x, -0.024, 2.35), 'sign')
     # лампочка в решётке над табличкой
     multi(f'door_lamp_{k}_cage', [((0.10, 0.10, 0.03), (x, -0.05, 2.74), 'metal'), ((0.012, 0.012, 0.13), (x - 0.05, -0.10, 2.665), 'metal'),
                                   ((0.012, 0.012, 0.13), (x + 0.05, -0.10, 2.665), 'metal'), ((0.11, 0.012, 0.012), (x, -0.10, 2.60), 'metal')])
     box(f'door_lamp_{k}', (0.07, 0.07, 0.09), (x, -0.075, 2.67), 'bulb')
 
-# ── что стоит и висит в простенках ───────────────────────────────────────────
-GL, GR = (DX[0] + DX[1]) / 2, (DX[1] + DX[2]) / 2
+# ── что стоит и висит по сторонам от дверей: между ними места нет ───────────────
+GL, GR = DX[0] - 1.35, DX[2] + 1.35
 # слева: пожарный шкаф и огнетушитель под ним
 multi('fire_box', [((0.46, 0.10, 0.56), (GL, -0.05, 1.30), 'fire_red'), ((0.30, 0.012, 0.34), (GL, -0.104, 1.32), 'glass_dark'),
                    ((0.20, 0.014, 0.05), (GL, -0.106, 1.10), 'paper'), ((0.03, 0.03, 0.06), (GL + 0.19, -0.11, 1.30), 'chrome')])
@@ -229,14 +231,14 @@ box('clock_hand_m', (0.010, 0.01, 0.105), (GL - 0.012, -0.05, CZ + 0.05), 'ink',
 multi('radio', [((0.26, 0.09, 0.20), (GR, -0.045, 1.96), 'wood'), ((0.18, 0.012, 0.12), (GR, -0.094, 1.97), 'cork'),
                 ((0.04, 0.02, 0.03), (GR + 0.08, -0.098, 1.885), 'chrome')])
 # по краям, уже в тени: пальма в кадке слева и батарея справа
-PX = DX[0] - 1.05
+PX = DX[0] - 2.30
 cyl('palm_tub', 0.20, 0.36, (PX, -0.38, 0.18), 'tub', verts=8, r_top=0.24)
 cyl('palm_trunk', 0.035, 0.75, (PX, -0.38, 0.72), 'wood', verts=5)
 for i in range(7):
     a = i * 0.9 + 0.3
     box(f'palm_leaf_{i}', (0.50, 0.11, 0.012), (PX + 0.20 * math.cos(a), -0.38 + 0.20 * math.sin(a), 1.12 + (i % 3) * 0.06),
         'leaf_lt' if i % 2 else 'leaf', rot=(0, -0.45 - (i % 3) * 0.12, a))
-BX = DX[2] + 1.10
+BX = DX[2] + 2.40
 multi('radiator', [((0.07, 0.10, 0.55), (BX - 0.36 + i * 0.09, -0.08, 0.42), 'pipe') for i in range(9)]
                   + [((0.84, 0.03, 0.03), (BX, -0.08, 0.17), 'metal'), ((0.84, 0.03, 0.03), (BX, -0.08, 0.67), 'metal')])
 
@@ -277,7 +279,8 @@ world.node_tree.nodes['Background'].inputs['Color'].default_value = (0.003, 0.00
 scene.world = world
 
 # ── камеры ────────────────────────────────────────────────────────────────
-def camera(name, loc, target, lens=28):
+LENS = 18 / math.tan(math.radians(40))             # 80° по высоте: в вертикальном кадре плёнка 36 мм — это высота
+def camera(name, loc, target, lens=LENS):
     d = bpy.data.cameras.new(name)
     d.lens, d.clip_start = lens, 0.05
     o = bpy.data.objects.new(name, d)
@@ -286,7 +289,7 @@ def camera(name, loc, target, lens=28):
     RIG.objects.link(o)
     return o
 
-cam_hall = camera('Cam_hall', (0, -4.30, 1.75), (0, 0, 1.15))
+cam_hall = camera('Cam_hall', (0, -4.05, 1.45), (0, 0, 0.56))      # двери в верхней половине кадра, низ — под бумажку
 for k, x in enumerate(DX):
     camera(f'Cam_door_{k}', (x, -0.95, 1.50), (x, 1.5, 1.32))
 scene.camera = cam_hall
@@ -298,7 +301,7 @@ for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
         break
     except TypeError:
         pass
-scene.render.resolution_x, scene.render.resolution_y = 320, 240
+scene.render.resolution_x, scene.render.resolution_y = 240, 426
 scene.render.resolution_percentage = 100
 scene.render.filter_size = 0.5
 scene.view_settings.view_transform = 'Standard'
@@ -319,7 +322,7 @@ if not DRAFT:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'hall.blend'))
 
 def shot(stem):
-    scene.render.filepath = os.path.join(DRAFT or OUT, stem + '_320.png')
+    scene.render.filepath = os.path.join(DRAFT or OUT, stem + '_240.png')
     bpy.ops.render.render(write_still=True)
     upscale3(scene.render.filepath, os.path.join(DRAFT or OUT, stem + '_x3.png'))
 

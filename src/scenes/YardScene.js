@@ -16,11 +16,16 @@ const EYE = 1.6;
 /** Looking straight at the doors (glTF space: -Z is towards the building). */
 const DOOR_ROT = [0, 0, 0, 1];
 
-/** The panel the personnel office and the settings are drawn on. */
-const PANEL = { x: 18, y: 30, w: 284, h: 196 };
-const ROW_Y = 49, ROW_H = 12;
-/** Under the list of perks lies a slip of paper that says what the one pointed at gives (see Tip.slip). */
-export const PERK_SLIP = { x: PANEL.x + 6, y: 149, w: PANEL.w - 12, h: 56 };
+/** The panel the personnel office and the settings are drawn on: the whole of the upright screen but a rim. */
+const PANEL = { x: 4, y: 6, w: W - 8, h: H - 12 };
+/** A row of the list of perks is as tall as a finger needs. */
+export const ROW_Y = PANEL.y + 21, ROW_H = 24;
+/** Under the list of perks lies a slip of paper that says what the one picked gives (see Tip.slip). */
+export const PERK_SLIP = { x: PANEL.x + 4, y: ROW_Y + PERKS.length * ROW_H + 6, w: PANEL.w - 8, h: 80 };
+/** Under the slip, for a finger: the stub that takes the next level of the perk picked. */
+export const PERK_STUB = { x: 36, y: PERK_SLIP.y + PERK_SLIP.h + 8, w: 168, h: 36 };
+/** A button of the menu: big enough for a thumb, and low on the screen, where the thumb is. */
+const BUTTON_W = 168, BUTTON_H = 30, BACK_Y = PANEL.y + PANEL.h - BUTTON_H - 8;
 
 /** The perks that come down to a number: what that number is with the levels in `perks`. */
 const PERK_FIGURE = {
@@ -35,7 +40,7 @@ const PERK_FIGURE = {
  * @param {object} perk       an entry of PERKS
  * @param {object} perks      the levels you hold, by perk id
  * @param {number} seniority  what you have to spend
- * @param {boolean} [touch]   a finger presses twice, and the slip says so
+ * @param {boolean} [touch]   a finger has a stub under the slip to press: the slip does not say what a press does
  * @returns {import('../gfx/Tip.js').TipData}
  */
 export function perkSlip(perk, perks, seniority, touch = false) {
@@ -45,7 +50,7 @@ export function perkSlip(perk, perks, seniority, touch = false) {
   return {
     title: t('perk.' + perk.id), num: t('perks.level', level, perk.max), color: printColor(perk.color),
     text: t(`perk.${perk.id}.desc`) + figures,
-    foot: maxed ? t('perks.owned') : seniority < price ? t('perks.poor', price, seniority) : t(touch ? 'tip.tap' : 'tip.click', t('perks.do', price)),
+    foot: maxed ? t('perks.owned') : seniority < price ? t('perks.poor', price, seniority) : touch ? undefined : t('tip.click', t('perks.do', price)),
   };
 }
 
@@ -56,6 +61,11 @@ const GREEN = [150, 240, 170], RED = [255, 120, 100];
  * The main menu, set on a winter night in front of the institute: Play walks you to the door; Perks is the personnel office, where
  * seniority buys what stays between runs; Settings holds the language and the sound.
  * A finished run comes back here straight into the personnel office.
+ *
+ * The screen stands upright, as a phone is held. The buttons are in its lower half, under the thumb. In the
+ * personnel office a mouse reads a row by pointing at it and takes the perk with a click; a finger cannot
+ * point, so its touch picks the row — the slip under the list says what the perk gives — and a stub under
+ * the slip takes it.
  */
 export class YardScene extends Scene {
   #ctx;
@@ -70,7 +80,7 @@ export class YardScene extends Scene {
   /** @type {import('../game/Save.js').SaveData} */ #save;
   #note = ''; #noteT = 0;
   #resetArmed = false;
-  #looked = null;      // the perk a finger touched last: the first touch brings up its slip, the second buys it
+  #looked = null;      // the perk a finger picked: its slip lies under the list, and the stub under the slip takes it
 
   /** @param {'main'|'perks'|'settings'} [screen]  which menu screen to open on */
   constructor(ctx, screen = 'main') {
@@ -122,12 +132,12 @@ export class YardScene extends Scene {
     const clicks = ptr.takeClicks(), key = ptr.consumeKey();
     if (this.#walk < 0) {
       for (const c of clicks) {
-        const it = this.#items().find(i => inside(i, c.x, c.y));
-        // a finger cannot hover over a row to read what the perk does, so its first touch only brings up the slip
-        const first = c.touch && it?.kind === 'perk' && this.#looked !== it.perk.id;
-        this.#looked = it?.kind === 'perk' ? it.perk.id : null;
-        if (first || !it?.act) continue;
-        this.#ctx.sfx?.[it.kind === 'perk' ? 'buy' : 'tick']();
+        const it = this.#items(c.touch).find(i => inside(i, c.x, c.y));
+        // a finger cannot hover over a row to read what the perk does: its touch picks the row, the stub takes the perk
+        if (it?.kind === 'perk') this.#looked = it.perk.id;
+        else if (it?.kind !== 'stub') this.#looked = null;
+        if (!it?.act || (c.touch && it.kind === 'perk')) continue;
+        this.#ctx.sfx?.[it.kind === 'button' ? 'tick' : 'buy']();
         it.act();
       }
       if (key && this.#screen === 'main' && this.#walk < 0) this.#walk = 0;
@@ -178,32 +188,34 @@ export class YardScene extends Scene {
     this.#noteT = 0;
   }
 
-  /** Everything clickable on the current screen: buttons, and on the perks screen one row per perk. */
-  #items() {
+  /**
+   * Everything that can be pressed on the current screen: buttons, on the perks screen a row per perk, and
+   * for a finger that has picked a perk it can still raise — the stub that takes it.
+   * @param {boolean} [touch]  the pointer is a finger
+   */
+  #items(touch = this.#ctx.pointer.touch) {
     const s = this.#save, items = [];
-    const button = (text, y, act, w = 124, danger = false) =>
-      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: 15, text, act, danger });
+    const button = (text, y, act, w = BUTTON_W, danger = false) =>
+      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: BUTTON_H, text, act, danger });
 
     if (this.#screen === 'main') {
-      button(t('menu.play'), 150, () => { this.#walk = 0; });
-      button(t('menu.perks'), 170, () => this.#open('perks'));
-      button(t('menu.settings'), 190, () => this.#open('settings'));
+      button(t('menu.play'), 286, () => { this.#walk = 0; });
+      button(t('menu.perks'), 324, () => this.#open('perks'));
+      button(t('menu.settings'), 362, () => this.#open('settings'));
     } else if (this.#screen === 'perks') {
       PERKS.forEach((perk, i) => {
         const level = s.perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, s.perks);
-        const poor = s.seniority < price;
-        items.push({
-          kind: 'perk', x: PANEL.x + 6, y: ROW_Y + i * ROW_H, w: PANEL.w - 12, h: ROW_H - 1, perk, level, maxed, price, poor,
-          act: maxed || poor ? null : () => this.#buy(perk, price),
-        });
+        const poor = s.seniority < price, act = maxed || poor ? null : () => this.#buy(perk, price);
+        items.push({ kind: 'perk', x: PANEL.x + 4, y: ROW_Y + i * ROW_H, w: PANEL.w - 8, h: ROW_H - 1, perk, level, maxed, price, poor, act });
+        if (touch && this.#looked === perk.id && !maxed) items.push({ kind: 'stub', ...PERK_STUB, text: t('perks.do', price), poor, act });
       });
-      button(t('menu.back'), 209, () => this.#open('main'));
+      button(t('menu.back'), BACK_Y, () => this.#open('main'));
     } else {
       const lang = LANGS.find(l => l.id === getLang()) ?? LANGS[0];
-      button(t('settings.lang', lang.name), 66, () => this.#nextLang(), 210);
-      button(t('settings.sound', t(s.sound ? 'settings.on' : 'settings.off')), 88, () => this.#toggleSound(), 210);
-      button(t(this.#resetArmed ? 'settings.resetSure' : 'settings.reset'), 130, () => this.#reset(), 230, true);
-      button(t('menu.back'), 206, () => this.#open('main'));
+      button(t('settings.lang', lang.name), ROW_Y + 8, () => this.#nextLang(), 212);
+      button(t('settings.sound', t(s.sound ? 'settings.on' : 'settings.off')), ROW_Y + 46, () => this.#toggleSound(), 212);
+      button(t(this.#resetArmed ? 'settings.resetSure' : 'settings.reset'), ROW_Y + 122, () => this.#reset(), 212, true);
+      button(t('menu.back'), BACK_Y, () => this.#open('main'));
     }
     return items;
   }
@@ -243,15 +255,18 @@ export class YardScene extends Scene {
 
   #drawMenu(renderer) {
     const s = this.#save, ptr = this.#ctx.pointer, items = this.#items();
-    const hover = ptr.inside ? items.find(it => inside(it, ptr.x, ptr.y)) : null;
+    // what lights up: under a mouse — what it points at; under a finger — only what it is on right now
+    const hover = ptr.inside && (!ptr.touch || ptr.down) ? items.find(it => inside(it, ptr.x, ptr.y)) : null;
+    // the perk the slip is about: the one a mouse points at, the one a finger picked
+    const picked = ptr.touch ? PERKS.find(p => p.id === this.#looked) : hover?.kind === 'perk' ? hover.perk : null;
     const centred = (text, y, color, scale = 1) =>
       FontRu.drawText(renderer, text, Math.round((W - FontRu.measure(text, scale)) / 2), y, ...color, scale);
 
     if (this.#screen === 'main') {
       const title = t('title'), x = Math.round((W - FontRu.measure(title, 2)) / 2);
-      FontRu.drawText(renderer, title, x + 1, 13, 0, 0, 0, 2);
-      FontRu.drawText(renderer, title, x, 12, ...TITLE, 2);
-      FontRu.plate(renderer, t('menu.info', s.quarter, s.seniority), W / 2, 34, ...LIGHT);
+      FontRu.drawText(renderer, title, x + 1, 23, 0, 0, 0, 2);
+      FontRu.drawText(renderer, title, x, 22, ...TITLE, 2);
+      FontRu.plate(renderer, t('menu.info', s.quarter, s.seniority), W / 2, 46, ...LIGHT);
     } else {
       renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 6, 8, 14, 225);
       renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, 16, 30, 22, 10, 255);
@@ -261,11 +276,11 @@ export class YardScene extends Scene {
     if (this.#screen === 'perks') {
       const purse = t('perks.seniority', s.seniority);
       FontRu.drawText(renderer, purse, PANEL.x + PANEL.w - 8 - FontRu.measure(purse), PANEL.y + 5, ...TITLE);
-      // the slip under the list: the perk pointed at, or — with the pointer elsewhere — what all this is for
-      Tip.slip(renderer, hover?.kind === 'perk' ? perkSlip(hover.perk, s.perks, s.seniority, ptr.touch)
+      // the slip under the list: the perk picked, or — with none — what all this is for
+      Tip.slip(renderer, picked ? perkSlip(picked, s.perks, s.seniority, ptr.touch)
         : { title: t('perks.aboutTitle'), text: t('perks.about'), foot: t(ptr.touch ? 'perks.touch' : 'perks.hover') }, PERK_SLIP);
     }
-    if (this.#screen === 'settings' && this.#noteT > 0) centred(this.#note, 156, GREEN);
+    if (this.#screen === 'settings' && this.#noteT > 0) centred(this.#note, ROW_Y + 164, GREEN);
 
     for (const it of items) {
       const hot = it === hover && it.act;
@@ -273,20 +288,25 @@ export class YardScene extends Scene {
         const idle = this.#screen === 'main' ? [0, 0, 0, 185] : [30, 33, 44, 240];   // on the dark panel a black button would vanish
         renderer.fillRect(it.x, it.y, it.w, it.h, ...(hot ? [70, 50, 20, 235] : idle));
         const color = it.danger ? RED : hot ? TITLE : LIGHT;
-        FontRu.drawText(renderer, it.text, Math.round(it.x + (it.w - FontRu.measure(it.text)) / 2), it.y + 4, ...color);
+        FontRu.drawText(renderer, it.text, Math.round(it.x + (it.w - FontRu.measure(it.text)) / 2), it.y + ((it.h - 7) >> 1), ...color);
+        continue;
+      }
+      if (it.kind === 'stub') {
+        Tip.stub(renderer, it.text, it, { color: [70, 130, 86], hot: it === hover && !it.poor, faded: it.poor });
         continue;
       }
       // a perk row: its colour (the slip's strip has the same), name, a pip per level, and the price of the next one
-      if (it === hover) renderer.fillRect(it.x, it.y, it.w, it.h, ...(it.act ? [70, 50, 20, 235] : [28, 30, 38, 235]));
+      const on = it === hover || it.perk === picked, ty = it.y + ((it.h - 7) >> 1);
+      if (on) renderer.fillRect(it.x, it.y, it.w, it.h, ...(it.act ? [70, 50, 20, 235] : [28, 30, 38, 235]));
       renderer.fillRect(it.x, it.y, 3, it.h, ...printColor(it.perk.color), 255);
       const color = it.maxed ? GREEN : it.poor ? DIM : LIGHT;
-      FontRu.drawText(renderer, t('perk.' + it.perk.id), it.x + 8, it.y + 2, ...color);
+      FontRu.drawText(renderer, t('perk.' + it.perk.id), it.x + 9, ty, ...color);
       for (let k = 0; k < it.perk.max; k++) {
-        const px = it.x + 150 + k * 9, on = k < it.level;
-        renderer.fillRect(px, it.y + 2, 7, 7, ...(on ? [150, 240, 170, 255] : [50, 54, 64, 255]));
+        const px = it.x + 128 + k * 11, lit = k < it.level;
+        renderer.fillRect(px, ty - 1, 9, 9, ...(lit ? [150, 240, 170, 255] : [50, 54, 64, 255]));
       }
       const price = it.maxed ? t('perks.max') : String(it.price);
-      FontRu.drawText(renderer, price, it.x + it.w - 6 - FontRu.measure(price), it.y + 2, ...(it.maxed ? GREEN : it.poor ? DIM : AMBER));
+      FontRu.drawText(renderer, price, it.x + it.w - 6 - FontRu.measure(price), ty, ...(it.maxed ? GREEN : it.poor ? DIM : AMBER));
     }
   }
 }

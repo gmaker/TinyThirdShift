@@ -1,7 +1,8 @@
 /** Logical backbuffer dimensions and integer upscale factor. */
-export const W     = 320;
-export const H     = 240;
-export const SCALE = 3; // the smallest size the canvas is shown at: W*SCALE × H*SCALE
+/** The picture is upright, for a phone held in the hand: 240 across, 426 down (9:16). */
+export const W     = 240;
+export const H     = 426;
+export const SCALE = 3;
 
 /**
  * Template renderer extended with a 3D pass.
@@ -69,11 +70,11 @@ export class Renderer {
   /** @param {HTMLCanvasElement} canvas */
   constructor(canvas) {
     this.#canvas  = canvas;
-    // The canvas fills the window, keeping 4:3; the 320×240 picture is blown up to whatever that gives,
-    // nearest-neighbour, so it stays pixelated at any size.
+    // The canvas fills the window, keeping 9:16; the 240×426 picture is blown up to whatever that gives,
+    // nearest-neighbour, so it stays pixelated at any size. A window lower than the picture shrinks it.
     const fit = () => {
       const k = Math.min(window.innerWidth / W, window.innerHeight / H);
-      const cssW = Math.max(W, Math.floor(W * k)), cssH = Math.max(H, Math.floor(H * k));
+      const cssW = Math.max(1, Math.floor(W * k)), cssH = Math.max(1, Math.floor(H * k));
       const dpr = window.devicePixelRatio || 1;
       canvas.style.width  = cssW + 'px';
       canvas.style.height = cssH + 'px';
