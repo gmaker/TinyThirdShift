@@ -19,7 +19,7 @@ import {
 } from '../game/Rules.js';
 
 /** Nodes that move, blink or change material at runtime (everything else is baked into one mesh). */
-const DYNAMIC = /^(machine$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|score_foe_eye_|play_mark_\d|route_lamp_\d|rack_reel_|rack_lamp_|wall_(back|front|left)_lo$|wall_right_(below|side_[ab]_lo)$|desk_baize$|foe_ledge_felt$|desk_top$|desk_pedestal_|glamp_shade$)/;
+const DYNAMIC = /^(machine$|tablo_d?(norm|out)_\d_[a-g]$|btn_start$|key_7$|toggle_(\d|lamp_|nut_)|eye_[LR]$|pupil_|brow_|mouth_lamp_|reprimand_\d|hatch_slat_|hatch_bell$|hatch_reroll$|hatch_lamp_(shade|glow)$|score_foe_eye_|play_mark_\d|route_lamp_\d|rack_reel_|rack_lamp_|wall_(back|front|left)_lo$|wall_right_(below|side_[ab]_lo)$|desk_baize$|foe_ledge_felt$|desk_top$|desk_pedestal_|glamp_shade$)/;
 
 const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgecd', 7: 'abc', 8: 'abcdefg', 9: 'abfgcd', '-': 'g' };
 
@@ -191,7 +191,7 @@ export class RoomScene extends Scene {
   #dust = []; #smokeAt; #steamAt;
   #lifted = null;           // the held card under the pointer: it rises out of the hand
   #foePose; #foeUp; #foeOut;
-  #btnRest; #toggles = []; #slats = [];
+  #btnRest; #toggles = []; #slats = []; #hatchLamp = [];
   #eyes = []; #brows = []; #pupils = []; #wells = []; #mouth = [];
   #miniEyes = [];           // the little machine over its column of the scoreboard looks the way the big one does
   #spin = 0; #tilt = 0; #lift = 0;
@@ -306,12 +306,13 @@ export class RoomScene extends Scene {
     const glow = s3.light('L_green');
     this.#paint = {
       wall: s3.nodesWith('wall_').filter(n => n.dyn), baize: [s3.node('desk_baize'), s3.node('foe_ledge_felt')],
-      wood: [s3.node('desk_top'), ...s3.nodesWith('desk_pedestal_')], lamp: s3.node('glamp_shade'), light: glow, glow: [...glow.color],
+      wood: [s3.node('desk_top'), ...s3.nodesWith('desk_pedestal_')], lamp: [s3.node('glamp_shade'), s3.node('hatch_lamp_shade')], light: glow, glow: [...glow.color],
     };
     for (const key of ['visor', 'third', 'horns']) this.#extras[key] = s3.nodesWith('acc_' + key);
     this.#hall = new Hall(this.#ctx.renderer, this.#ctx.assets.hall);
 
     this.#slats   = s3.nodesWith('hatch_slat_');
+    this.#hatchLamp = [s3.node('hatch_lamp_shade'), s3.node('hatch_lamp_glow')];
     this.#shelf   = [0, 1, 2, 3].map(k => s3.pose(`shelf_slot_${k}`));
     this.#btnRest = [...s3.node('btn_start').t];
     s3.node('key_7').pickPad = 0.012;
@@ -620,7 +621,7 @@ export class RoomScene extends Scene {
     for (const n of paint.wall)  n.override = flat(p.wall);
     for (const n of paint.baize) n.override = flat(p.baize);
     for (const n of paint.wood)  n.override = flat(p.wood);
-    paint.lamp.override = plain ? null : { color: p.lamp, emit: p.lamp.map(v => v * 1.1) };
+    for (const n of paint.lamp) n.override = plain ? null : { color: p.lamp, emit: p.lamp.map(v => v * 1.1) };
     const top = Math.max(...p.lamp);
     paint.light.color = plain ? paint.glow : p.lamp.map(v => 0.4 + 0.6 * v / top);
     for (const [key, nodes] of Object.entries(this.#extras)) for (const n of nodes) n.visible = p.extra.includes(key);
@@ -1097,10 +1098,13 @@ export class RoomScene extends Scene {
     });
   }
 
-  /** The bulb over the hatch and the light on its shelves go on and off together. */
+  /** The lamp over the hatch — its light, its shade and the strip under it — and the light on its shelves go on and off together. */
   #shopLight(k) {
     this.#s3.light('L_shop').gain  = k;
     this.#s3.light('L_shelf').gain = k;
+    const [shade, strip] = this.#hatchLamp;                      // alpha scales what a thing gives off
+    shade.tint = [1, 1, 1, k];
+    strip.tint = [1 - k, 1 - k, 1 - k, k];                       // lit, it shows its own colour alone: the light right under it would bleach it
   }
 
   /** Fill the shelves: three goods from the rules in the first cells and the write-off bin in the last. */

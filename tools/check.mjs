@@ -160,7 +160,7 @@ console.log(`scene: ${asked.size} objects, ${lights.size} lights, ${mats.size} m
     }
   }
   ok(Object.keys(LOOKS).every(id => programs.includes(id)), 'there is a look for a program that does not exist');
-  for (const n of ['wall_back_lo', 'wall_left_lo', 'wall_right_below', 'desk_baize', 'foe_ledge_felt', 'desk_top', 'glamp_shade']) ok(nodes.has(n), `room.glb has no "${n}" to paint`);
+  for (const n of ['wall_back_lo', 'wall_left_lo', 'wall_right_below', 'desk_baize', 'foe_ledge_felt', 'desk_top', 'glamp_shade', 'hatch_lamp_shade', 'hatch_lamp_glow']) ok(nodes.has(n), `room.glb has no "${n}" to paint`);
   console.log(`corridor: ${DOORS} doors with signs, lamps and cameras; ${programs.length} programs, each with a room and a door of its own`);
 }
 
