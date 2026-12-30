@@ -3,6 +3,10 @@
  * printed in the corner. Letters are colours: # the kind's own colour, + its light shade, - its dark shade,
  * o ink, w white, g grey metal, y amber, . nothing.
  *
+ * The pictures share a few signs, so that a new kind is read from the ones already known: a bolt is damage,
+ * a shield is a shield. A breakthrough is the bolt going through the outline of a shield and out of it;
+ * a ram is your shield with the bolt on it.
+ *
  * The last six kinds are the rare ones: they are printed on black stock, where o is gold and g is a
  * lighter grey (see CardMesh.js), so their pictures are drawn light on dark.
  *
@@ -60,17 +64,17 @@ export const CARD_ART = /*json*/{
       ".###....###.",
       "............"],
     "pierce": [
-      "....gg......",
-      "....gg...#..",
-      "....gg...##.",
-      "....gg....##",
-      "############",
-      "############",
-      "....gg....##",
-      "....gg...##.",
-      "....gg...#..",
-      "....gg......",
-      "............"],
+      ".......###..",
+      "..oooo###o..",
+      ".o...###..o.",
+      ".o..###...o.",
+      ".o.########.",
+      ".o########o.",
+      "..o...###o..",
+      "..o..###.o..",
+      "...o###.o...",
+      "...###oo....",
+      "..##........"],
     "counter": [
       "............",
       "...######...",
@@ -109,16 +113,16 @@ export const CARD_ART = /*json*/{
       "ooooooooo..."],
     "ram": [
       ".##########.",
-      ".#++++++++#.",
-      ".##########.",
-      ".##########.",
-      ".....oo.....",
-      ".....oo.....",
-      ".....oo.....",
-      ".....oo.....",
-      ".....oo.....",
-      ".....oo.....",
-      ".....oo....."],
+      "########w--#",
+      "#######ww--#",
+      "######ww---#",
+      "#####wwwwww#",
+      "####wwwwww-#",
+      ".######ww-#.",
+      ".#####ww--#.",
+      "..###ww--#..",
+      "...#ww--#...",
+      "....####...."],
     "amp": [
       ".........##.",
       ".........##.",

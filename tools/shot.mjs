@@ -69,6 +69,14 @@ function open(Scene, debug = {}, { save = { runs: 1 }, arg } = {}) {
 }
 
 const FRAMES = {
+  /** The kinds of cards that come later, in the hand and spread out: `DECK=ram4,pierce5` in the environment names the deck. */
+  kinds() {
+    const g = open(RoomScene, { deck: process.env.DECK || 'pierce5,ram4,counter4,drain3,copy1,amp2,gear3,atk5' });
+    g.step(3.5);
+    g.shot('kinds');
+    g.tap(g.at('deck'), 1.2);
+    g.shot('kinds_deck');
+  },
   /** The table as a turn begins. */
   table() {
     const g = open(RoomScene);
