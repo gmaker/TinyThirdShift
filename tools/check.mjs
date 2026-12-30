@@ -230,7 +230,7 @@ const wallKeys = ['hatch_reroll', 'hatch_bell'].map(name => {
 ok(wallKeys[0].x1 + 8 <= wallKeys[1].x0, 'the two keys under the counter touch');
 { // the price of a swap hangs on the corner of its key (see RoomScene: the label of hatch_reroll)
   const at = shop.px(pose('hatch_reroll').t);
-  ok(at[0] + 15 + 12 <= SCREEN_W && at[1] - 27 >= 14, 'the price of a swap does not fit on its key');
+  ok(at[0] + 21 + 12 <= SCREEN_W && at[1] - 27 >= 14, 'the price of a swap does not fit on its key');
 }
 const facing = quat.multiply(shop.cam.rot, quat.fromAxisAngle([1, 0, 0], Math.PI / 2));
 ok(dot(quat.rotate(facing, [0, 1, 0]), shop.fwd) < -0.99, 'fanned cards do not face you');

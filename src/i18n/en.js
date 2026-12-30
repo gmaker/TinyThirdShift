@@ -132,7 +132,7 @@ export const en = {
   'order.foot': 'PRESS TO GET TO WORK',
 
   // supply hatch
-  'shop.open': 'SUPPLY: WHAT WILL IT BE? THE TICK MOVES ON.',
+  'shop.open': 'SUPPLY: WHAT WILL IT BE? THE ARROW MOVES ON.',
   'shop.noTalons': 'NOT ENOUGH COUPONS: NEED {0}.',
   'shop.purse': 'YOUR COUPONS: {0}', 'shop.poor': 'COUPONS NEEDED: {0}. YOURS: {1}',
   'shop.tagMod': 'MODULE {0}', 'shop.tagScrap': 'SCRAP {0}',
@@ -147,7 +147,7 @@ export const en = {
   // tags of things
   'hint.scrapBin': 'WRITE-OFF: THROW ONE CARD OUT OF YOUR DECK',
   'hint.reroll': 'SWAP: OTHER GOODS ON EVERY SHELF',
-  'hint.bell': 'DONE: CLOSE THE HATCH AND START THE NEXT SHIFT',
+  'hint.bell': 'NEXT: CLOSE THE HATCH AND START THE NEXT SHIFT',
   'hint.foeHidden': 'FACE DOWN: IT TURNS OVER WHEN YOU RUN',
   'hint.start': 'RUN: PLAY THE TURN, UP TO {0} CARDS. YOURS GO FIRST, LEFT TO RIGHT, THEN ITS OWN',
   'hint.discard': 'DISCARD: SWAP THE CARDS LYING ON THE TABLE. DISCARDS LEFT: {0}',
@@ -172,7 +172,7 @@ export const en = {
   'do.play': 'ONTO THE TABLE', 'do.back': 'BACK TO YOUR HAND', 'do.launch': 'PLAY THE TURN', 'do.discard': 'SWAP THE CARDS',
   // the words on the keys: the price is on a ticket beside the word
   'key.buy': 'BUY', 'key.swap': 'SWAP', 'key.pick': 'PICK', 'key.scrap': 'WRITE OFF', 'key.perk': 'TAKE',
-  'do.buy': 'BUY FOR {0}', 'do.pick': 'TAKE THIS ONE', 'do.reroll': 'SWAP FOR {0}', 'do.close': 'CLOSE',
+  'do.buy': 'BUY FOR {0}', 'do.pick': 'TAKE THIS ONE', 'do.reroll': 'SWAP FOR {0}', 'do.close': 'NEXT',
   'do.scrap': 'PICK A CARD FOR {0}', 'do.mark': 'PULL IT OUT', 'do.order': 'READ THE ORDER', 'do.deck': 'SPREAD THE DECK',
   // tags of the two forecast displays: where the number comes from
   'calc.foe': 'IT, AFTER RUN', 'calc.you': 'YOU, AFTER RUN',

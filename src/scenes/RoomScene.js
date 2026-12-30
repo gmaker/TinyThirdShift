@@ -452,7 +452,7 @@ export class RoomScene extends Scene {
       }
       // …beside the key that swaps the goods, what the next swap costs…
       const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t), swap = rerollPrice(this.#rerolls);
-      Tip.label(renderer, String(swap), kx + 15, ky - 27, { color: COUPON, faded: swap > purse });
+      Tip.label(renderer, String(swap), kx + 21, ky - 27, { color: COUPON, faded: swap > purse });
       // …and on the counter, right under the goods, the coupons you have to pay with
       const counter = this.#s3.node('hatch_shelf').world, [cx, cy] = this.#project([counter[12], counter[13], counter[14]]);
       Tip.label(renderer, t('shop.purse', purse), cx, cy - 4, { color: COUPON });
