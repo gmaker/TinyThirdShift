@@ -196,11 +196,11 @@ export class YardScene extends Scene {
    */
   #items(touch = this.#ctx.pointer.touch) {
     const s = this.#save, items = [];
-    const button = (text, y, act, w = BUTTON_W, danger = false) =>
-      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: BUTTON_H, text, act, danger });
+    const button = (text, y, act, w = BUTTON_W, color = KEY_PLAIN) =>
+      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: BUTTON_H, text, act, color });
 
     if (this.#screen === 'main') {
-      button(t('menu.play'), 286, () => { this.#walk = 0; });
+      button(t('menu.play'), 286, () => { this.#walk = 0; }, BUTTON_W, KEY_YES);
       button(t('menu.perks'), 324, () => this.#open('perks'));
       button(t('menu.settings'), 362, () => this.#open('settings'));
     } else if (this.#screen === 'perks') {
@@ -215,7 +215,7 @@ export class YardScene extends Scene {
       const lang = LANGS.find(l => l.id === getLang()) ?? LANGS[0];
       button(t('settings.lang', lang.name), ROW_Y + 8, () => this.#nextLang(), 212);
       button(t('settings.sound', t(s.sound ? 'settings.on' : 'settings.off')), ROW_Y + 46, () => this.#toggleSound(), 212);
-      button(t(this.#resetArmed ? 'settings.resetSure' : 'settings.reset'), ROW_Y + 122, () => this.#reset(), 212, true);
+      button(t(this.#resetArmed ? 'settings.resetSure' : 'settings.reset'), ROW_Y + 122, () => this.#reset(), 212, KEY_NO);
       button(t('menu.back'), BACK_Y, () => this.#open('main'));
     }
     return items;
@@ -285,11 +285,8 @@ export class YardScene extends Scene {
 
     for (const it of items) {
       const hot = it === hover && it.act;
-      if (it.kind === 'button') {
-        const idle = this.#screen === 'main' ? [0, 0, 0, 185] : [30, 33, 44, 240];   // on the dark panel a black button would vanish
-        renderer.fillRect(it.x, it.y, it.w, it.h, ...(hot ? [70, 50, 20, 235] : idle));
-        const color = it.danger ? RED : hot ? TITLE : LIGHT;
-        FontRu.drawText(renderer, it.text, Math.round(it.x + (it.w - FontRu.measure(it.text)) / 2), it.y + ((it.h - 7) >> 1), ...color);
+      if (it.kind === 'button') {                         // the same keys as in the room: green starts, red wipes, the rest are plain
+        Tip.stub(renderer, it.text, it, { color: it.color, hot: !!hot, down: !!hot && ptr.down });
         continue;
       }
       if (it.kind === 'stub') {

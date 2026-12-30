@@ -211,6 +211,6 @@ export const en = {
   'settings.sound': 'SOUND: {0}',
   'settings.on': 'ON', 'settings.off': 'OFF',
   'settings.reset': 'RESET PROGRESS',
-  'settings.resetSure': 'SURE? PRESS AGAIN TO RESET',
+  'settings.resetSure': 'REALLY RESET?',
   'settings.resetDone': 'PROGRESS RESET',
 };

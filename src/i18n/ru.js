@@ -211,6 +211,6 @@ export const ru = {
   'settings.sound': 'ЗВУК: {0}',
   'settings.on': 'ВКЛ', 'settings.off': 'ВЫКЛ',
   'settings.reset': 'СБРОСИТЬ ПРОГРЕСС',
-  'settings.resetSure': 'ТОЧНО СБРОСИТЬ? НАЖМИТЕ ЕЩЕ РАЗ',
+  'settings.resetSure': 'ТОЧНО СБРОСИТЬ?',
   'settings.resetDone': 'ПРОГРЕСС СБРОШЕН',
 };

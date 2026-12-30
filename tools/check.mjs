@@ -507,7 +507,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       for (const [text, w] of [[t('menu.play'), 168], [t('menu.perks'), 168], [t('menu.settings'), 168], [t('menu.back'), 168],
                                [t('settings.lang', 'РУССКИЙ'), 212], [t('settings.lang', 'ENGLISH'), 212], [t('settings.sound', t('settings.off')), 212],
                                [t('settings.reset'), 212], [t('settings.resetSure'), 212]]) {
-        ok(FontRu.measure(text) <= w - 12, `${lang}: "${text}" does not fit a stub ${w} px wide`);
+        ok(onKey(text) <= w - 8, `${lang}: "${text}" does not fit a key of the menu ${w} px wide in the heavy face`);
       }
     }
     // the slip in the personnel office holds whatever a perk has to say: at every level, rich or poor, mouse or finger

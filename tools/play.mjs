@@ -836,7 +836,7 @@ try {
       scene.init();
       const o = {
         frame() { slips = []; lines = []; stubs = []; scene.update(1 / 60); scene.render(screen); },
-        stub: () => stubs[0] ?? null,
+        stub: () => stubs.find(b => b.box.y === PERK_STUB.y) ?? null,       // the key under the slip; the buttons of the menu are keys too
         slip: () => slips[0]?.tip ?? null,
         /** The middle of a perk's row: found by where its name is typed. */
         row(id) { o.frame(); return [W >> 1, lines.find(l => l.text === ru['perk.' + id] && !l.onPaper).y + 3]; },
