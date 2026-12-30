@@ -37,7 +37,8 @@ void Renderer;
 
 // every line of text drawn in the last frame, with the row it was drawn on
 let lines = [], tips = [], sheets = [], slips = [], stubs = [], onPaper = false;
-const drawText = FontRu.drawText;
+const drawText = FontRu.drawText, drawHeavy = FontRu.drawHeavy;
+FontRu.drawHeavy = (renderer, text, x, y, ...rest) => { lines.push({ text: String(text), x, y, onPaper, heavy: true }); return drawHeavy(renderer, text, x, y, ...rest); };
 FontRu.drawText = (renderer, text, x, y, ...rest) => { lines.push({ text, x, y, onPaper }); return drawText(renderer, text, x, y, ...rest); };
 // …and every tag and every sheet of paper, with the thing the tag hangs on
 const drawTip = Tip.draw, drawSheet = Tip.sheet, drawSlip = Tip.slip, drawStub = Tip.stub;
@@ -441,14 +442,14 @@ try {
     const { scale } = gridLayout(deck, 0.55);
     ok(pile.every(n => Math.abs(n.s[0] - scale) < 1e-6), 'the cards of the grid have the wrong size');
     const boxes = pile.map(n => [g.onCard(n, 0, 0), g.onCard(n, 15, 21)]);
-    const under = [ru['scrap.confirm'].replace('{0}', 2), ru['scrap.cancel']].map(text => g.stub(text));
+    const under = [ru['key.scrap'], ru['scrap.cancel']].map(text => g.stub(text));
     ok(under.every(Boolean) && under[0].look.faded && !under[1].look.faded, 'under the grid there are not two stubs: one that waits for a card and one that calls it off');
     ok(boxes.every(([a, b]) => a[0] >= 0 && b[0] <= W && a[1] >= 26 && b[1] <= under[0].box.y - 2), 'the grid does not fit between the title and the buttons');
     ok(boxes.every(([a, b]) => b[0] - a[0] >= 24), 'the cards of the grid are too small to read');
     const home = [...pile[5].t];
     g.click(g.onCard(pile[5], 7.5, 10.5), 0.2);
     ok(!near(pile[5].t, home, 0.01), 'a card of the grid cannot be pulled out');
-    ok(g.stub(ru['scrap.confirm'].replace('{0}', 2))?.look.faded === false, 'the stub that writes the card off does not wake up once a card is pulled out');
+    ok(g.stub(ru['key.scrap'])?.look.price === 2 && g.stub(ru['key.scrap']).look.faded === false, 'the stub that writes the card off does not wake up once a card is pulled out');
     g.click(g.onStub(ru['scrap.cancel']), 0.3);
     ok(g.s3.nodesWith('pile_').length === 0, 'the grid stays after cancelling');
     console.log(`hatch: 4 goods, write-off grid of ${deck} cards ${boxes[0][1][0] - boxes[0][0][0]} px wide, pulled out, cancelled`);
@@ -796,10 +797,10 @@ try {
     g.tap(g.at(card.name), 0.4);
     ok(shelf().length === 4 && purse() === had, 'the first touch of a card on the shelf bought it');
     ok(tips.length === 0 && g.slip()?.box === ASK_SLIP && g.slip().tip.title && !g.slip().tip.foot, `a card pointed at: ${tips.length} tags, the slip ends with "${g.slip()?.tip.foot}"`);
-    const cost = Number(g.stub()?.text.match(/(\d+)$/)?.[1]);
-    ok(g.stub()?.box.y === ASK_STUB.y && g.stub().text === ru['do.buy'].replace('{0}', cost) && !g.stub().look.faded, `under the slip of a card: "${g.stub()?.text}"`);
+    const cost = Number(g.stub()?.look.price);
+    ok(g.stub()?.box.y === ASK_STUB.y && g.stub().text === ru['key.buy'] && cost > 0 && !g.stub().look.faded, `under the slip of a card: "${g.stub()?.text}"`);
     g.tap(g.at('hatch_reroll'), 0.4);                                           // pointing at another thing moves the slip, and buys nothing
-    ok(shelf().length === 4 && purse() === had && g.slip()?.tip.title === tipOf(ru['hint.reroll']).title && g.stub()?.text === ru['do.reroll'].replace('{0}', 1), `the swap key pointed at: "${g.stub()?.text}"`);
+    ok(shelf().length === 4 && purse() === had && g.slip()?.tip.title === tipOf(ru['hint.reroll']).title && g.stub()?.text === ru['key.swap'] && g.stub().look.price === 1, `the swap key pointed at: "${g.stub()?.text}"`);
     g.tap([W >> 1, ASK_SLIP.y + 20], 0.3);                                       // a touch of the slip itself lets go of the thing
     ok(!g.stub() && purse() === had, 'a touch past the thing pointed at pressed it, or left its stub out');
     g.tap(g.at(card.name), 0.4);
@@ -808,7 +809,7 @@ try {
     ok(shelf().length === 3 && purse() === had - cost, `the stub did not buy the card: ${shelf().length} goods, ${purse()} coupons of ${had}`);
     ok(!g.stub(), 'the stub stays out after the card was bought');
     g.tap(g.at(shelf()[0].name), 0.4);                                          // one more touch of the thing pointed at does what the stub would
-    const next = Number(g.stub()?.text.match(/(\d+)$/)?.[1]), left = purse();
+    const next = Number(g.stub()?.look.price), left = purse();
     g.tap(g.at(shelf()[0].name), 0.2);
     g.step(0.8);
     ok(shelf().length === 2 && purse() === left - next, 'a second touch of the thing pointed at did not buy it');
@@ -872,7 +873,7 @@ try {
     const on = b => [b.x + (b.w >> 1), b.y + (b.h >> 1)], cost = id => perkPrice(PERKS.find(p => p.id === id), o.saved().perks);
     o.press(o.row('pack'), true);
     ok(!o.saved().perks.pack && o.slip()?.title === ru['perk.pack'], 'a touch of a row bought the perk');
-    ok(o.slip().foot === undefined && o.stub()?.box.y === PERK_STUB.y && o.stub().text === ru['perks.do'].replace('{0}', cost('pack')) && !o.stub().look.faded, `a perk picked: the slip ends with "${o.slip().foot}", the stub says "${o.stub()?.text}"`);
+    ok(o.slip().foot === undefined && o.stub()?.box.y === PERK_STUB.y && o.stub().text === ru['key.perk'] && o.stub().look.price === cost('pack') && !o.stub().look.faded, `a perk picked: the slip ends with "${o.slip().foot}", the stub says "${o.stub()?.text}"`);
     o.press(o.row('pack'), true);
     ok(!o.saved().perks.pack, 'a second touch of the row bought the perk: that is what the stub is for');
     o.press(o.row('blat'), true);

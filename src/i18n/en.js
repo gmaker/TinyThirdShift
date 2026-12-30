@@ -108,7 +108,7 @@ export const en = {
   'say.prizeOpen': 'YOURS: {0}. THE OTHER TWO ARE NOT.',
   'say.prizeRare': 'OFF THE BOOKS: {0}. IT IS YOURS.',
   'say.prizeTaken': 'INTO THE DECK: {0}.',
-  'prize.take': 'TO THE DECK',
+  'prize.take': 'KEEP IT',
   'say.deck': 'YOUR DECK: {0} CARDS.',
   'deck.close': 'PUT AWAY',
   'end.passed': 'COMMITTEE PASSED. QUARTER {0} IS NEXT.',
@@ -142,7 +142,6 @@ export const en = {
   'shop.minDeck': 'THE DECK MUST KEEP {0} CARDS.',
   'shop.scrapped': 'WRITTEN OFF: {0}. DECK: {1}.',
   'scrap.title': 'WHICH CARD GOES? PRESS IT.',
-  'scrap.confirm': 'WRITE OFF FOR {0}',
   'scrap.cancel': 'CANCEL',
 
   // tags of things
@@ -171,6 +170,8 @@ export const en = {
   'foot.used': 'ALREADY PLAYED THIS SHIFT',
   'tip.click': 'CLICK - {0}', 'tip.tap': 'TAP - {0}',
   'do.play': 'ONTO THE TABLE', 'do.back': 'BACK TO YOUR HAND', 'do.launch': 'PLAY THE TURN', 'do.discard': 'SWAP THE CARDS',
+  // the words on the keys: the price is on a ticket beside the word
+  'key.buy': 'BUY', 'key.swap': 'SWAP', 'key.pick': 'PICK', 'key.scrap': 'WRITE OFF', 'key.perk': 'TAKE',
   'do.buy': 'BUY FOR {0}', 'do.pick': 'TAKE THIS ONE', 'do.reroll': 'SWAP FOR {0}', 'do.close': 'CLOSE',
   'do.scrap': 'PICK A CARD FOR {0}', 'do.mark': 'PULL IT OUT', 'do.order': 'READ THE ORDER', 'do.deck': 'SPREAD THE DECK',
   // tags of the two forecast displays: where the number comes from

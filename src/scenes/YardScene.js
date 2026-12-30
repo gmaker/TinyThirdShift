@@ -54,6 +54,7 @@ export function perkSlip(perk, perks, seniority, touch = false) {
   };
 }
 
+const KEY_YES = [70, 128, 76], KEY_NO = [150, 64, 52], KEY_PLAIN = [66, 72, 86];
 const TITLE = [255, 214, 150], AMBER = [255, 190, 90], LIGHT = [225, 228, 240], DIM = [120, 124, 136];
 const GREEN = [150, 240, 170], RED = [255, 120, 100];
 
@@ -207,7 +208,7 @@ export class YardScene extends Scene {
         const level = s.perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, s.perks);
         const poor = s.seniority < price, act = maxed || poor ? null : () => this.#buy(perk, price);
         items.push({ kind: 'perk', x: PANEL.x + 4, y: ROW_Y + i * ROW_H, w: PANEL.w - 8, h: ROW_H - 1, perk, level, maxed, price, poor, act });
-        if (touch && this.#looked === perk.id && !maxed) items.push({ kind: 'stub', ...PERK_STUB, text: t('perks.do', price), poor, act });
+        if (touch && this.#looked === perk.id && !maxed) items.push({ kind: 'stub', ...PERK_STUB, text: t('key.perk'), price, poor, act });
       });
       button(t('menu.back'), BACK_Y, () => this.#open('main'));
     } else {
@@ -292,7 +293,8 @@ export class YardScene extends Scene {
         continue;
       }
       if (it.kind === 'stub') {
-        Tip.stub(renderer, it.text, it, { color: [70, 130, 86], hot: it === hover && !it.poor, faded: it.poor });
+        const lit = it === hover && !it.poor;
+        Tip.stub(renderer, it.text, it, { color: KEY_YES, price: it.price, chip: AMBER, hot: lit, down: lit && ptr.down, faded: it.poor });
         continue;
       }
       // a perk row: its colour (the slip's strip has the same), name, a pip per level, and the price of the next one

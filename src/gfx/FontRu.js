@@ -87,6 +87,28 @@ const ALIAS = { 'Ё': 'Е', 'A': 'А', 'B': 'В', 'C': 'С', 'E': 'Е', 'H': 'Н
 const GLYPHS = Object.fromEntries(Object.entries(SRC).map(([ch, rows]) =>
   [ch, rows.split('/').map(r => [...r].reduce((bits, c) => (bits << 1) | (c === '#' ? 1 : 0), 0))]));
 
+/**
+ * The heavy face: every glyph twice the size with its stairs smoothed (Scale2x), so a stroke is two pixels
+ * thick and a diagonal is a diagonal. 10 × 14, twelve pixels from one letter to the next. For what is
+ * pressed and for headings — a caption in the thin face on a big key looks pencilled in.
+ */
+const HEAVY = new Map();
+function heavy(ch) {
+  let rows = HEAVY.get(ch);
+  if (rows) return rows;
+  const src = GLYPHS[ch] ?? GLYPHS[ALIAS[ch]] ?? GLYPHS[' '];
+  const at = (x, y) => (x >= 0 && x < 5 && y >= 0 && y < 7 && (src[y] & (16 >> x)) ? 1 : 0);
+  rows = new Array(14).fill(0);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) {
+    const p = at(x, y), a = at(x, y - 1), b = at(x + 1, y), c = at(x - 1, y), d = at(x, y + 1);
+    const q = [c === a && c !== d && a !== b ? a : p, a === b && a !== c && b !== d ? b : p,
+               d === c && d !== b && c !== a ? c : p, b === d && b !== a && d !== c ? d : p];
+    for (let k = 0; k < 4; k++) if (q[k]) rows[y * 2 + (k >> 1)] |= 512 >> (x * 2 + (k & 1));
+  }
+  HEAVY.set(ch, rows);
+  return rows;
+}
+
 export class FontRu {
   static CHAR_W = 5;
   static CHAR_H = 7;
@@ -114,6 +136,25 @@ export class FontRu {
         }
       }
     }
+  }
+
+  static HEAVY_H = 14;
+  static HEAVY_STRIDE = 12;
+
+  /** A line in the heavy face (see `heavy`), top-left at x, y; `gap` pixels between letters (1 sets it tight). */
+  static drawHeavy(renderer, text, x, y, r, g, b, gap = 2) {
+    const s = String(text).toUpperCase();
+    for (let i = 0; i < s.length; i++) {
+      const rows = heavy(s[i]), ox = x + i * (10 + gap);
+      for (let row = 0; row < 14; row++) {
+        for (let col = 0; col < 10; col++) if (rows[row] & (512 >> col)) renderer.setPixel(ox + col, y + row, r, g, b);
+      }
+    }
+  }
+
+  static measureHeavy(text, gap = 2) {
+    const n = String(text).length;
+    return n ? n * (10 + gap) - gap : 0;
   }
 
   /** Row bitmasks (5 bits each, 7 rows) of one character — for building glyphs out of geometry. */

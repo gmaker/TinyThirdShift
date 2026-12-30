@@ -36,6 +36,8 @@ import { SCRAP_PRICE } from '../src/game/Rules.js';
 
 /** A finger needs this many pixels of a thing to press it. */
 const FINGER = 30;
+/** What a key's caption takes across: its word in the heavy face and, if a press costs, the ticket with the price (see Tip.stub). */
+const onKey = (word, price) => FontRu.measureHeavy(word) + (price === undefined ? 0 : 6 + FontRu.measureHeavy(String(price)) + 9);
 
 let failed = 0;
 const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); } };
@@ -397,7 +399,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
           ok(lines.length <= 2 && lines.length * 9 <= plateH - 2, `${lang}: the name of "${id}" takes ${lines.length} lines of a plate ${plateH.toFixed(0)} px tall`);
           ok(lines.every(l => FontRu.measure(l) <= plateW - 6), `${lang}: "${lines.join(' / ')}" is wider than the plate over a door (${plateW.toFixed(0)} px)`);
         }
-        ok(FontRu.measure(t('do.enter')) <= ASK_STUB.w - 12, `${lang}: "${t('do.enter')}" does not fit its stub`);
+        ok(onKey(t('do.enter')) <= ASK_STUB.w - 8, `${lang}: "${t('do.enter')}" does not fit its key in the heavy face`);
       }
       setLang('ru');
       console.log(`doors: ${leaves.map(l => `${l.x0.toFixed(0)}..${l.x1.toFixed(0)}`).join(', ')} px, down to ${leaves[0].y1.toFixed(0)} px; plates ${plateW.toFixed(0)}x${plateH.toFixed(0)} px`);
@@ -493,12 +495,16 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       for (const m of MODS) for (const foot of feet(t('do.buy', 99))) holds({ title: t('mod.' + m.id), text: t(`mod.${m.id}.desc`), foot }, `the module "${m.id}"`);
       for (const [hint, verb] of [['hint.scrapBin', t('do.scrap', 99)], ['hint.reroll', t('do.reroll', 99)], ['hint.bell', t('do.close')]]) {
         for (const foot of feet(verb)) holds({ ...tipOf(t(hint)), foot }, `"${hint}"`);
-        ok(FontRu.measure(verb) <= ASK_STUB.w - 12, `${lang}: "${verb}" does not fit the stub under the slip`);
       }
-      ok(FontRu.measure(t('do.buy', 99)) <= ASK_STUB.w - 12, `${lang}: "${t('do.buy', 99)}" does not fit the stub under the slip`);
+      // the key under the slip: a word in the heavy face and, where a press costs, the price on a ticket beside it
+      for (const [word, price] of [[t('key.pick'), 99], [t('key.swap'), 99], [t('key.buy'), 99], [t('do.close')]]) {
+        ok(onKey(word, price) <= ASK_STUB.w - 8, `${lang}: "${word}" with its price does not fit the key under the slip`);
+      }
       // the other stubs: the prize, the deck, the two under a write-off (see RoomScene: #scrapButtons), the office
-      for (const [text, w] of [[t('prize.take'), PRIZE_STUB.w], [t('deck.close'), DECK_STUB.w], [t('scrap.confirm', SCRAP_PRICE), 142], [t('scrap.cancel'), 80], [t('perks.do', 999), PERK_STUB.w],
-                               [t('menu.play'), 168], [t('menu.perks'), 168], [t('menu.settings'), 168], [t('menu.back'), 168],
+      for (const [word, w, price] of [[t('prize.take'), PRIZE_STUB.w], [t('deck.close'), DECK_STUB.w], [t('key.scrap'), 142, SCRAP_PRICE], [t('scrap.cancel'), 80], [t('key.perk'), PERK_STUB.w, 999]]) {
+        ok(onKey(word, price) <= w - 8, `${lang}: "${word}" does not fit a key ${w} px wide in the heavy face`);
+      }
+      for (const [text, w] of [[t('menu.play'), 168], [t('menu.perks'), 168], [t('menu.settings'), 168], [t('menu.back'), 168],
                                [t('settings.lang', 'РУССКИЙ'), 212], [t('settings.lang', 'ENGLISH'), 212], [t('settings.sound', t('settings.off')), 212],
                                [t('settings.reset'), 212], [t('settings.resetSure'), 212]]) {
         ok(FontRu.measure(text) <= w - 12, `${lang}: "${text}" does not fit a stub ${w} px wide`);
@@ -610,7 +616,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     setLang(lang);
     const key = screenBox(table, 'key_7'), btn = screenBox(table, 'btn_start');
     ok(FontRu.measure(t('cap.discard')) <= key.x1 - key.x0 - 4, `${lang}: "${t('cap.discard')}" is wider than its key`);
-    ok(FontRu.measure(t('cap.start')) <= btn.x1 - btn.x0 - 8, `${lang}: "${t('cap.start')}" is wider than its button`);
+    ok(FontRu.measureHeavy(t('cap.start'), 1) <= btn.x1 - btn.x0 - 12, `${lang}: "${t('cap.start')}" in the heavy face is wider than its button`);
   }
   setLang('ru');
   // the two stands read out whole under a finger: each is wide enough to hit

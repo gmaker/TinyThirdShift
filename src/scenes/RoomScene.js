@@ -135,7 +135,7 @@ function cardTip(card, mats, foot) {
 }
 const TRAIT_INK = [176, 138, 84];
 /** What is written on the sign over a door and on the key that swaps your cards; and on the red button. */
-const SIGN_INK = [26, 24, 22], BUTTON_INK = [246, 232, 206];
+const SIGN_INK = [26, 24, 22], BUTTON_INK = [246, 232, 206], BUTTON_DEEP = [96, 14, 10];
 /** The bands on a stub: one that takes or keeps, one that throws away. */
 const STUB_YES = [70, 128, 76], STUB_NO = [150, 64, 52];
 /**
@@ -487,8 +487,8 @@ export class RoomScene extends Scene {
       else Tip.draw(renderer, { ...shown.tip, foot: shown.tip.foot ?? press }, this.#anchor(shown.hang ?? shown.node), this.#tipT);
     }
     if (!this.#paper) for (const b of this.#stubs()) {
-      Tip.stub(renderer, b.text, b, { color: b.color, right: b.right, faded: b.faded ?? !b.act,
-                                      hot: !!b.act && ptr.inside && within(ptr, b) && (!ptr.touch || ptr.down) });
+      const hot = !!b.act && ptr.inside && within(ptr, b) && (!ptr.touch || ptr.down);
+      Tip.stub(renderer, b.text, b, { color: b.color, price: b.price, faded: b.faded ?? !b.act, hot, down: hot && ptr.down });
     }
     if (this.#paper) Tip.sheet(renderer, this.#orderSheet(), this.#paper.k);
   }
@@ -1271,8 +1271,8 @@ export class RoomScene extends Scene {
   /** The two buttons under the fanned deck: confirm (once a card is pulled out) and cancel. */
   #scrapButtons() {
     return [
-      { x: 6, y: H - 44, w: 142, h: 36, text: t('scrap.confirm', SCRAP_PRICE), color: STUB_NO, act: this.#marked ? () => this.#confirmScrap() : null },
-      { x: 154, y: H - 44, w: 80, h: 36, text: t('scrap.cancel'), right: true, act: () => { this.#fx('tick'); this.#closeScrap(); } },
+      { x: 6, y: H - 44, w: 142, h: 36, text: t('key.scrap'), price: SCRAP_PRICE, color: STUB_NO, act: this.#marked ? () => this.#confirmScrap() : null },
+      { x: 154, y: H - 44, w: 80, h: 36, text: t('scrap.cancel'), act: () => { this.#fx('tick'); this.#closeScrap(); } },
     ];
   }
 
@@ -1289,13 +1289,13 @@ export class RoomScene extends Scene {
 
   /**
    * Everything the pointer can land on right now: the node, its tag, what a press does and how the tag
-   * words that (`verb`). `ask` marks a press that cannot be taken back: a finger points at such a thing
+   * words that (`verb`; `key` is the word and the price for the key that does it). `ask` marks a press that cannot be taken back: a finger points at such a thing
    * first and presses it with the stub (see #askStub). `now` marks one that is itself no more than a look.
    */
   #targets() {
     const s3 = this.#s3, m = s3.materials, run = this.#run, d = this.#duel, out = [];
-    const add = (node, tip, act = null, verb = '') => {
-      const tg = { node, tip: typeof tip === 'string' ? tipOf(tip) : tip, act, verb };
+    const add = (node, tip, act = null, verb = '', key = null) => {
+      const tg = { node, tip: typeof tip === 'string' ? tipOf(tip) : tip, act, verb, key };
       out.push(tg);
       return tg;
     };
@@ -1315,11 +1315,11 @@ export class RoomScene extends Scene {
       // a thing you cannot pay for says so at the bottom of its tag, where the price of a press would be
       const short = (tg, price) => { if (run.talons < price) { tg.tip.foot = t('shop.poor', price, run.talons); tg.poor = true; } };
       for (const o of this.#offers) {
-        if (o.kind === 'scrap') { short(add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price)), o.price); continue; }
-        short(add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price)), o.price);
+        if (o.kind === 'scrap') { short(add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price), [t('key.pick'), o.price]), o.price); continue; }
+        short(add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price), [t('key.buy'), o.price]), o.price);
       }
       const swap = rerollPrice(this.#rerolls);
-      short(add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', swap)), swap);
+      short(add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', swap), [t('key.swap'), swap]), swap);
       add(s3.node('hatch_bell'), t('hint.bell'), () => this.#closeShop(), t('do.close'));
       for (const tg of out) tg.ask = true;
       return out;
@@ -1477,7 +1477,7 @@ export class RoomScene extends Scene {
     const phase = this.#phase;
     if (phase === 'scrap') return this.#scrapButtons();
     if (phase === 'taken') return this.#prizeButtons();
-    if (phase === 'deck')  return [{ ...DECK_STUB, text: t('deck.close'), right: true, act: () => this.#closeDeck() }];
+    if (phase === 'deck')  return [{ ...DECK_STUB, text: t('deck.close'), act: () => this.#closeDeck() }];
     const ask = this.#askStub();
     return ask ? [ask] : [];
   }
@@ -1491,7 +1491,7 @@ export class RoomScene extends Scene {
     if (!ptr.touch || ptr.down || !this.#focus || (this.#phase !== 'shop' && this.#phase !== 'hall')) return null;
     const tg = this.#targets().find(k => k.node === this.#focus);
     if (!tg?.ask || !tg.act) return null;
-    return { ...ASK_STUB, text: tg.verb, color: STUB_YES, faded: !!tg.poor, act: () => { this.#focus = null; tg.act(); } };
+    return { ...ASK_STUB, text: tg.key?.[0] ?? tg.verb, price: tg.key?.[1], color: STUB_YES, faded: !!tg.poor, act: () => { this.#focus = null; tg.act(); } };
   }
 
   /**
@@ -1701,13 +1701,22 @@ export class RoomScene extends Scene {
   #drawCaptions(renderer) {
     if (this.#phase === 'deck') return;
     const s3 = this.#s3, over = [...this.#hand.filter(c => c?.node.visible).map(c => c.node), this.#opened?.node];
-    const on = (node, lines, ink, top) => {
+    const on = (node, top, write) => {
       const w = node.world, [x, y] = this.#project([w[12], w[13] + top, w[14]]);
-      if (s3.pick(x, y, this.#cam, [node, ...over]) !== node) return;
-      lines.forEach((l, i) => FontRu.drawText(renderer, l, x - Math.round(FontRu.measure(l) / 2), y - ((lines.length * 9 - 2) >> 1) + i * 9, ...ink));
+      if (s3.pick(x, y, this.#cam, [node, ...over]) === node) write(x, y);
     };
-    on(s3.node('btn_start'), [t('cap.start')], BUTTON_INK, 0.018);
-    on(s3.node('key_7'), [t('cap.discard'), String(this.#duel.discards)], SIGN_INK, 0.011);
+    // the button: its word in the heavy face, pressed into the cap — a dark copy lies under the light one
+    on(s3.node('btn_start'), 0.018, (x, y) => {
+      const word = t('cap.start'), tx = x - Math.round(FontRu.measureHeavy(word, 1) / 2), ty = y - 7;   // set tight: the cap is round
+      FontRu.drawHeavy(renderer, word, tx + 1, ty + 1, ...BUTTON_DEEP, 1);
+      FontRu.drawHeavy(renderer, word, tx, ty, ...BUTTON_INK, 1);
+    });
+    // the key: its word small, and big under it how many swaps are left
+    on(s3.node('key_7'), 0.011, (x, y) => {
+      const word = t('cap.discard'), left = String(this.#duel.discards);
+      FontRu.drawText(renderer, word, x - Math.round(FontRu.measure(word) / 2), y - 12, ...SIGN_INK);
+      FontRu.drawHeavy(renderer, left, x - Math.round(FontRu.measureHeavy(left) / 2), y - 3, ...SIGN_INK);
+    });
   }
 
   /**

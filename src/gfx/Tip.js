@@ -9,7 +9,7 @@ import { FontRu } from './FontRu.js';
  * it does, and under a perforation — what a press will do. A rare card's tag is black in a gold frame, as
  * the card is. It hangs beside the thing it is about and points at it with a notch.
  *
- * A stub is the same paper made to be pressed: a word on a slip with a band of colour down its outer side.
+ * A stub is what is pressed. It is not paper: it is a key of the console, with its word in the heavy face.
  * A label is a scrap of it with a number: a price tag, or what you have to pay with.
  * A slip is a tag that hangs on nothing: it lies in a place of its own, as wide as that place, to be read.
  *
@@ -26,6 +26,12 @@ const PAPER = [226, 212, 174], INK = [44, 36, 32], FADED = [124, 106, 84], EDGE 
 const SLATE = [66, 72, 86];
 const STOCK = [20, 21, 28], GOLD = [224, 172, 64], PALE = [178, 182, 192], DIM = [118, 110, 92];
 const STAMP = [176, 52, 44], PEN = [44, 56, 128], LIT = [248, 238, 208], WORN = [168, 158, 134];
+
+const TICKET = [226, 176, 64];
+/** How far a key's cap stands above its foot. */
+const FOOT = 4;
+/** A flat colour made lighter (k > 0) or darker (k < 0). */
+const tone = (c, k) => c.map(v => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)));
 
 const LINE = 9, PAD = 4, CUT = 3;
 /** Characters to a line of a tag. */
@@ -175,25 +181,48 @@ export class Tip {
   }
 
   /**
-   * A stub to press. The band of colour and the cut corner are on its left, or on its right with `right`;
-   * under the pointer (`hot`) the paper lights up in a gold frame.
+   * A stub is what is pressed, and it is drawn as a key of the console: a cap in the colour of what it does,
+   * lit along its top edge, standing on a darker foot; its word in the heavy face. Under the pointer (`hot`)
+   * the cap lights up, under a press (`down`) it goes into its foot. A `faded` key will not answer yet.
+   * `price` is what the press costs: a ticket with the number beside the word, its band in `chip`.
    * @param {{x: number, y: number, w: number, h: number}} box
-   * A `faded` stub is one that will not answer yet.
-   * @param {{ color?: number[], right?: boolean, hot?: boolean, faded?: boolean }} [look]
+   * @param {{ color?: number[], hot?: boolean, down?: boolean, faded?: boolean, price?: number|string, chip?: number[] }} [look]
    */
-  static stub(renderer, text, box, { color = SLATE, right = false, hot = false, faded = false } = {}) {
-    const { x, y, w, h } = box, BAND = 5;
-    const cut = (i, j) => (right ? w - 1 - i : i) + j < CUT;             // the corner that is cut off
-    const edge = hot ? GOLD : EDGE, paper = hot ? LIT : faded ? WORN : PAPER;
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (!cut(i, j)) renderer.setPixel(x + i + 2, y + j + 2, 0, 0, 0, 110);
+  static stub(renderer, text, box, { color = SLATE, hot = false, down = false, faded = false, price, chip = TICKET } = {}) {
+    const { x, y, w } = box, sink = down ? 2 : 0, foot = FOOT - sink, h = box.h - sink, top = y + sink;
+    const face = faded ? color.map(v => Math.round(v * 0.4 + 92 * 0.6)) : hot ? tone(color, 0.16) : color;
+    const light = tone(face, 0.32), low = tone(face, -0.14), dark = tone(face, -0.46);
+    const inside = (i, j) => i >= 0 && j >= 0 && i < w && j < h && Math.min(i, w - 1 - i) + Math.min(j, h - 1 - j) >= 2;
+    const px = (i, j, c, a = 255) => renderer.setPixel(x + i, top + j, c[0], c[1], c[2], a);
+
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (inside(i, j)) px(i + 2, j + 3, [0, 0, 0], 120);
+    const lip = h - 1 - foot;                             // the first row of the foot
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      if (cut(i, j)) continue;
-      const out = right ? w - 1 - i : i;
-      const rim = j === 0 || j === h - 1 || i === 0 || i === w - 1 || out + j === CUT;
-      renderer.setPixel(x + i, y + j, ...(rim ? edge : out <= BAND ? color : paper));
+      if (!inside(i, j)) continue;
+      const rim = !inside(i - 1, j) || !inside(i + 1, j) || !inside(i, j - 1) || !inside(i, j + 1);
+      px(i, j, rim ? EDGE : j >= lip ? dark : j === 1 ? light : j === lip - 1 ? low : face);
     }
-    const room = w - BAND - 2, tx = x + (right ? 1 : BAND + 1) + Math.round((room - FontRu.measure(text)) / 2);
-    FontRu.drawText(renderer, text, tx, y + ((h - 7) >> 1), ...(faded ? FADED : INK));
+
+    const num = price === undefined || price === '' ? '' : String(price);
+    const ink = bright(face) ? INK : faded ? tone(face, 0.42) : LIT, under = bright(face) ? tone(face, 0.4) : dark;
+    const tw = FontRu.measureHeavy(text), cw = num ? FontRu.measureHeavy(num) + 9 : 0, all = tw + (num ? 6 + cw : 0);
+    const mid = top + 1 + ((lip - 1 - FontRu.HEAVY_H) >> 1);
+    if (all > w - 8) {                                     // a word too long for the heavy face is set in the thin one
+      const line = num ? `${text} ${num}` : text, lx = x + Math.round((w - FontRu.measure(line)) / 2);
+      FontRu.drawText(renderer, line, lx, mid + 4, ...ink);
+      return;
+    }
+    const tx = x + Math.round((w - all) / 2);
+    FontRu.drawHeavy(renderer, text, tx + 1, mid + 1, ...under);
+    FontRu.drawHeavy(renderer, text, tx, mid, ...ink);
+    if (num) {                                             // the ticket: a scrap of the price tags' paper
+      const cx = tx + tw + 6, cy = mid - 2, ch = FontRu.HEAVY_H + 4;
+      renderer.fillRect(cx + 1, cy + 1, cw, ch, 0, 0, 0, 110);
+      renderer.fillRect(cx, cy, cw, ch, ...EDGE);
+      renderer.fillRect(cx + 1, cy + 1, cw - 2, ch - 2, ...(faded ? WORN : PAPER));
+      renderer.fillRect(cx + 1, cy + 1, 3, ch - 2, ...(faded ? FADED : chip));
+      FontRu.drawHeavy(renderer, num, cx + 6, cy + 2, ...(faded ? FADED : INK));
+    }
   }
 
   /**
