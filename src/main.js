@@ -44,6 +44,7 @@ const ctx = {
     deck: params.get('deck') || '',            // ?deck=def5,ram3,echo4,jam2,atk4 plays with exactly these cards
     shop: params.has('shop'),                  // ?shop opens the supply hatch at once, with coupons to spend
     prize: params.has('prize'),                // ?prize deals the three face-down cards of a won shift at once (?shift=5 for a later one)
+    stamps: params.has('stamps'),              // ?stamps puts a stamp on every prize and every card on the shelf that can take one
     hall: params.has('hall'),                  // ?hall opens the corridor at once: the doors after that shift (?hall&shift=7 — the commission's)
     prog: params.get('prog') || '',            // ?prog=audit starts in that program's room (?prog=audit&shift=5 — as it stands on the fifth shift)
   },

@@ -19,6 +19,9 @@ import { FontRu } from './FontRu.js';
  * @property {number[]} [color] the strip, sRGB 0..255; slate if not given
  * @property {boolean} [rare]   black stock, gold frame
  * @property {string} [text]    wrapped to WRAP characters a line; a line feed starts a new one
+ * @property {{ name: string, text: string, mark: string[], color: number[] }} [stamp]  the stamp on a card:
+ *           under the text, its mark as it is on the card (rows of a 5×5 picture in `color`, on black),
+ *           its name beside the mark and what it does under them
  * @property {string} [foot]    under the perforation, faded
  */
 
@@ -34,6 +37,8 @@ const FOOT = 4;
 const tone = (c, k) => c.map(v => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)));
 
 const LINE = 9, PAD = 4, CUT = 3;
+/** The gap between what a card's tag says of the card and what it says of its stamp. */
+export const NOTE_GAP = 3;
 /** Characters to a line of a tag. */
 export const WRAP = 27;
 
@@ -90,7 +95,7 @@ export const slipWrap = w => Math.floor((w - PAD * 2 - 2) / 6);
  * The paper itself at x, y: shadow, the slip with its corner cut off, the strip with the name and the number,
  * the lines, and at the bottom, under a perforation, the foot. `a` is how opaque all of it is.
  */
-function paint(renderer, tip, x, y, w, h, lines, num, a = 255) {
+function paint(renderer, tip, x, y, w, h, lines, num, a = 255, notes = []) {
   const paper = tip.rare ? STOCK : PAPER, edge = tip.rare ? GOLD : EDGE, ink = tip.rare ? PALE : INK;
   const px = (xx, yy, c, alpha = a) => renderer.setPixel(xx, yy, c[0], c[1], c[2], alpha);
   const type = (text, tx, ty, c) => FontRu.drawText({ setPixel: (xx, yy, r, g, b) => renderer.setPixel(xx, yy, r, g, b, a) }, text, tx, ty, ...c);
@@ -112,6 +117,13 @@ function paint(renderer, tip, x, y, w, h, lines, num, a = 255) {
     ty += 11;
   }
   lines.forEach((l, i) => type(l, x + PAD + 1, ty + 3 + i * LINE, ink));
+  if (tip.stamp) {
+    const sx = x + PAD + 1, sy = ty + 3 + lines.length * LINE + (lines.length ? NOTE_GAP : 0);
+    for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) px(sx + i, sy + j, EDGE);
+    tip.stamp.mark.forEach((row, j) => [...row].forEach((c, i) => { if (c === '#') px(sx + 1 + i, sy + 1 + j, tip.stamp.color); }));
+    type(tip.stamp.name, sx + 10, sy, ink);
+    notes.forEach((l, i) => type(l, sx, sy + (i + 1) * LINE, ink));
+  }
   if (tip.foot) {
     const fy = y + h - 13;
     for (let i = 2; i < w - 2; i += 3) px(x + i, fy, tip.rare ? GOLD : FADED);       // the perforation
@@ -124,10 +136,13 @@ export class Tip {
   /** The size a tag takes and its text broken into lines of no more than `max` characters. */
   static measure(tip, max = WRAP) {
     const lines = tip.text ? wrap(tip.text, max) : [], num = tip.num === undefined || tip.num === '' ? '' : String(tip.num);
+    const notes = tip.stamp ? wrap(tip.stamp.text, max) : [];
     const head = tip.title ? FontRu.measure(tip.title) + (num ? 8 + FontRu.measure(num) : 0) : 0;
-    const inner = Math.max(head, tip.foot ? FontRu.measure(tip.foot) : 0, ...lines.map(l => FontRu.measure(l)), 30);
-    const h = 2 + (tip.title ? 11 : 0) + (lines.length ? lines.length * LINE + 4 : 0) + (tip.foot ? 12 : 0);
-    return { w: inner + PAD * 2 + 2, h, lines, num };
+    const inner = Math.max(head, tip.foot ? FontRu.measure(tip.foot) : 0, tip.stamp ? 10 + FontRu.measure(tip.stamp.name) : 0,
+                           ...[...lines, ...notes].map(l => FontRu.measure(l)), 30);
+    const body = lines.length * LINE + (tip.stamp ? (notes.length + 1) * LINE + (lines.length ? NOTE_GAP : 0) : 0);
+    const h = 2 + (tip.title ? 11 : 0) + (body ? body + 4 : 0) + (tip.foot ? 12 : 0);
+    return { w: inner + PAD * 2 + 2, h, lines, num, notes };
   }
 
   /**
@@ -151,11 +166,11 @@ export class Tip {
    * @param {number} [k]  0..1: the tag slides out from the thing and fades in
    */
   static draw(renderer, tip, anchor, k = 1) {
-    const { lines, num } = Tip.measure(tip), at = Tip.place(tip, anchor);
+    const { lines, num, notes } = Tip.measure(tip), at = Tip.place(tip, anchor);
     const a = Math.round(255 * Math.min(1, k * 1.4)), slide = Math.round((1 - k) * 5) * (at.above ? 1 : -1);
     const { x, w, h } = at, y = at.y + slide;
     const px = (xx, yy, c) => renderer.setPixel(xx, yy, c[0], c[1], c[2], a);
-    const { paper, edge, strip } = paint(renderer, tip, x, y, w, h, lines, num, a);
+    const { paper, edge, strip } = paint(renderer, tip, x, y, w, h, lines, num, a, notes);
 
     // the notch that points at the thing
     const ny = at.above ? y + h - 1 : y, dir = at.above ? 1 : -1;
@@ -176,8 +191,8 @@ export class Tip {
    * @param {{x: number, y: number, w: number, h: number}} box
    */
   static slip(renderer, tip, box) {
-    const { lines, num } = Tip.measure(tip, slipWrap(box.w));
-    paint(renderer, tip, box.x, box.y, box.w, box.h, lines, num);
+    const { lines, num, notes } = Tip.measure(tip, slipWrap(box.w));
+    paint(renderer, tip, box.x, box.y, box.w, box.h, lines, num, 255, notes);
   }
 
   /**

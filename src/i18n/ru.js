@@ -30,6 +30,12 @@ export const ru = {
   'text.echo': 'РАЗРЯД {0}, ВЕРНЕТСЯ В РУКУ',
   'text.jam': 'КАЖДАЯ КАРТА ЭВМ СЛАБЕЕ НА {0}',
   'text.moonlight': '+{0} ТАЛОНА, И БОЛЬШЕ НИЧЕГО',
+  // штампы: та же карта, но умеет еще одно
+  'stamp.rush': 'СРОЧНО',     'stamp.rush.text': 'НЕ ЗАНИМАЕТ МЕСТО В ХОДЕ',
+  'stamp.named': 'ИМЕННАЯ',   'stamp.named.text': 'В ПЕРВОЙ РУКЕ СМЕНЫ, ВСЕГДА +{0}',
+  'stamp.tenure': 'ВЫСЛУГА',  'stamp.tenure.text': '+1 НАВСЕГДА ЗА КАЖДЫЙ РОЗЫГРЫШ',
+  'stamp.piece': 'СДЕЛЬНАЯ',  'stamp.piece.text': '+1 ТАЛОН ЗА РОЗЫГРЫШ',
+  'stamp.link': 'СВЯЗКА',     'stamp.link.text': 'КАРТА ПОСЛЕ НЕЕ +{0}',
 
   // программы ЭВМ и их особенности
   'prog.ledger': 'УЧЕТ', 'prog.audit': 'КОНТРОЛЬ', 'prog.crunch': 'АВРАЛ', 'prog.service': 'ПРОФИЛАКТИКА',
@@ -90,7 +96,7 @@ export const ru = {
   'status.trait': '«{0}»: {1}',
   'note.shield': '+{0} ЩИТ', 'note.heal': '+{0} ЛЕЧ', 'note.combo': '+{0} СЕРИЯ', 'note.mirror': '+{0} ОТРАЖ',
   'note.amp': '+{0} РАЗГОН', 'note.breach': 'ЩИТ СНЯТ', 'note.dodge': 'ЭВМ МИМО', 'note.self': '-{0} ВАМ',
-  'note.talons': '+{0} ТАЛОН', 'note.full': 'ЗАПАС ПОЛОН',
+  'note.talons': '+{0} ТАЛОН', 'note.full': 'ЗАПАС ПОЛОН', 'note.tenure': 'ВЫСЛУГА +1',
   // слово на карте, когда она сработала: что она внесла в счет хода
   'fire.hit': 'УДАР {0}', 'fire.pierce': 'ПРОБОЙ {0}', 'fire.shield': 'ЩИТ {0}', 'fire.heal': 'ЛЕЧЕНИЕ +{0}',
   'fire.gear': 'ДАЛЬШЕ +{0}', 'fire.amp': 'РАЗГОН +{0}', 'fire.counter': 'ОТДАЧА {0}', 'fire.jam': 'ПОМЕХИ -{0}',
@@ -99,6 +105,8 @@ export const ru = {
   // зал: реплики
   'say.shiftStart': '«{0}»: {1}.',
   'say.maxCards': 'ЗА ХОД - НЕ БОЛЬШЕ {0} КАРТ.',
+  'say.maxPlain': 'БЕЗ ШТАМПА «СРОЧНО» - НЕ БОЛЬШЕ {0} КАРТ ЗА ХОД.',
+  'say.tableFull': 'НА СТОЛЕ ВСЕГО {0} МЕСТА.',
   'say.passSure': 'ХОД БЕЗ КАРТ? НАЖМИТЕ «ПУСК» ЕЩЕ РАЗ.',
   'say.discardNeedsPick': 'СБРОС МЕНЯЕТ КАРТЫ, ЛЕЖАЩИЕ НА СТОЛЕ. ВЫЛОЖИТЕ ИХ.',
   'say.noDiscards': 'СБРОСОВ НЕ ОСТАЛОСЬ.',
@@ -107,6 +115,7 @@ export const ru = {
   'say.prize': 'ИЗ ПАМЯТИ ВЫПАЛИ ТРИ КАРТЫ. ВАША - ОДНА. ВЫБИРАЙТЕ.',
   'say.prizeOpen': 'ВАША КАРТА: {0}. ДВЕ ДРУГИЕ - НЕ ВАШИ.',
   'say.prizeRare': 'НЕУЧТЕННАЯ КАРТА: {0}. ОНА ВАША.',
+  'say.prizeStamp': 'КАРТА СО ШТАМПОМ: {0}. ОНА ВАША.',
   'say.prizeTaken': 'В КОЛОДУ: {0}.',
   'prize.take': 'В КОЛОДУ',
   'say.deck': 'ВАША КОЛОДА: {0} КАРТ.',

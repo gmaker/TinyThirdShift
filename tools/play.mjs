@@ -27,7 +27,7 @@ const { RoomScene, PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_
 const { mat4 }     = await import('../src/math/m4.js');
 const { handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } = await import('../src/game/CardMesh.js');
 const { LOOK_HOLD } = await import('../src/input/Pointer.js');
-const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES } = await import('../src/game/Rules.js');
+const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES, STAMPS, LINK_BONUS, NAMED_BONUS } = await import('../src/game/Rules.js');
 const { LOOKS }    = await import('../src/game/Looks.js');
 const { FontRu }   = await import('../src/gfx/FontRu.js');
 const { Tip, tipOf } = await import('../src/gfx/Tip.js');
@@ -590,6 +590,112 @@ try {
     }
     ok(kept === 3, `an echo came to the hand only ${kept} times`);
     console.log('rare cards: a side job paid 3 coupons, static marked both cards of the machine, an echo came back three turns running');
+  }
+
+  // ── 7a. stamped cards at the table ──────────────────────────────────────
+  {
+    const coupons = g => Number(g.status().match(new RegExp(ru['status.talons'].replace('{0}', '(\\d+)')))?.[1] ?? NaN);
+    /** The hand read off the tags, left to right: the card's name, its number and the stamp on it. */
+    const hand = g => {
+      const out = g.held().map(node => { g.hover(g.onCard(node)); g.step(0.1); const p = g.tip(); return { node, title: p?.title ?? '', num: p?.num, stamp: p?.stamp?.name ?? '', tip: p }; });
+      g.away(); g.step(0.5);
+      return out;
+    };
+    const lit = g => [0, 1, 2, 3].filter(k => g.s3.node(`play_mark_${k}`).tint[0] > 0.9).length;
+    const STAMP = Object.fromEntries(Object.keys(STAMPS).map(k => [k, ru['stamp.' + k]]));
+
+    // a named card is in the hand a shift starts with, whatever the shuffle; its tag shows the stamp and says what it does
+    for (let k = 0; k < 4; k++) {
+      const g = open({ foeHp: 99, hp: 99, deck: 'def4.named,atk5,atk6,atk4,heal5,def3,atk3' });
+      g.step(3);
+      const cards = hand(g), named = cards.filter(c => c.stamp === STAMP.named);
+      ok(named.length === 2, `try ${k}: ${named.length} of the 2 named cards are in the first hand (${cards.map(c => c.title + ' ' + c.stamp)})`);
+      ok(named.every(c => c.title === ru['type.def'] && c.num === 4), 'a named card is not the shield it was stamped on');
+      const st = named[0]?.tip.stamp;
+      ok(st && st.text === ru['stamp.named.text'].replace('{0}', NAMED_BONUS) && st.mark.length === 5, `the tag of a named card does not say what the stamp does (${JSON.stringify(st)})`);
+      // …and the card shows what the stamp adds, in the hand already
+      ok(g.texts().filter(x => x === '+' + NAMED_BONUS).length === 2, `${g.texts().filter(x => x === '+' + NAMED_BONUS).length} marks of +${NAMED_BONUS} over the 2 named cards in the hand`);
+      ok(cards.filter(c => !c.stamp).every(c => !c.tip.stamp), 'a plain card has a stamp on its tag');
+    }
+
+    // a rush card goes down on top of the two a turn takes; a third plain one does not
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'atk5.rush,atk4,def3' });      // six cards, five in the hand: a rush card is always among them
+      g.step(3);
+      let cards = hand(g);
+      const rush = cards.filter(c => c.stamp === STAMP.rush).length;
+      ok(lit(g) === Math.min(4, 2 + rush), `${lit(g)} places are lit with ${rush} rush cards in the hand`);
+      if (rush) {
+        const plain = () => hand(g).filter(c => !c.stamp);
+        g.click(g.onCard(plain()[0].node)); g.click(g.onCard(plain()[0].node));
+        ok(g.placed().length === 2, `${g.placed().length} plain cards went down, not 2`);
+        g.click(g.onCard(plain()[0].node), 0.2);
+        ok(g.placed().length === 2 && g.said() === ru['say.maxCards'].replace('{0}', 2), `a third plain card: ${g.placed().length} on the table, said "${g.said()}"`);
+        g.step(0.5);
+        g.click(g.onCard(hand(g).find(c => c.stamp === STAMP.rush).node));
+        ok(g.placed().length === 3, `a rush card on top of two: ${g.placed().length} on the table`);
+        if (plain().length) {
+          g.click(g.onCard(plain()[0].node), 0.2);
+          ok(g.placed().length === 3 && g.said() === ru['say.maxPlain'].replace('{0}', 2), `a plain card after the rush one: ${g.placed().length} on the table, said "${g.said()}"`);
+          g.step(0.5);
+        }
+        g.click(g.at('btn_start'), 0.2);
+        g.step(9);
+        ok(g.held().length === 5 && !g.placed().length, `after a turn of three cards: ${g.held().length} in the hand, ${g.placed().length} on the table`);
+      }
+      ok(rush > 0, 'no rush card in a hand of 5 out of a stack of 6 with 2 of them');
+    }
+
+    // a card that has served is worth one more from then on: the next time it is dealt its number says so
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'heal5.tenure,atk4' });
+      g.step(3);
+      let cards = hand(g);
+      const old = cards.filter(c => c.stamp === STAMP.tenure);
+      ok(cards.length === 4 && old.length === 2 && old.every(c => c.num === 5), `the deck of four is not all in the hand (${cards.map(c => c.title + ' ' + c.num + ' ' + c.stamp)})`);
+      g.click(g.onCard(old[0].node));
+      g.click(g.at('btn_start'), 0.2);
+      let popped = false;
+      for (let k = 0; k < 40 && g.held().length + g.placed().length < 4 || k < 12; k++) { g.step(0.25); popped ||= g.texts().includes(ru['note.tenure']); }
+      ok(popped, 'a card that has served does not say so');
+      g.step(3);
+      cards = hand(g);
+      const now = cards.filter(c => c.stamp === STAMP.tenure).map(c => c.num).sort();
+      ok(now.join() === '5,6', `after one of two «${STAMP.tenure}» rests of 5 was played they are worth ${now}`);
+    }
+
+    // piecework pays a coupon, and says so before the turn is played
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'atk6.piece,atk5,def3' });
+      g.step(3);
+      const card = hand(g).find(c => c.stamp === STAMP.piece);
+      if (card) {
+        g.click(g.onCard(card.node));
+        ok(g.texts().includes(ru['note.talons'].replace('{0}', 1)), 'a piecework card on the table does not say what it pays');
+        g.click(g.at('btn_start'), 0.2);
+        g.step(9);
+        ok(coupons(g) === 1, `a piecework card left ${coupons(g)} coupons`);
+      }
+      ok(!!card, 'no piecework card in a hand of 5 out of a stack of 6 with 2 of them');
+    }
+
+    // a link makes the card after it stronger, and the card shows by how much
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'pierce4.link,atk4,def3' });
+      g.step(3);
+      const cards = hand(g), link = cards.find(c => c.stamp === STAMP.link), next = cards.find(c => !c.stamp);
+      if (link) {
+        const plus = () => g.texts().filter(x => x === '+' + LINK_BONUS).length;
+        g.click(g.onCard(next.node));
+        ok(plus() === 0, 'a plain card alone on the table has a bonus');
+        g.click(g.onCard(g.placed()[0], 7.5, 10.5)); g.away(); g.step(0.3);
+        g.click(g.onCard(hand(g).find(c => c.stamp === STAMP.link).node));
+        g.click(g.onCard(hand(g).find(c => !c.stamp).node));
+        ok(g.placed().length === 2 && plus() === 1, `a card after a link: ${plus()} marks of +${LINK_BONUS} on the table`);
+      }
+      ok(!!link, 'no link card in a hand of 5 out of a stack of 6 with 2 of them');
+    }
+    console.log('stamped cards: the named ones came first, a rush card went down third, a rest that served grew to 6, piecework paid, a link passed +2 on');
   }
 
   // ── 8. the order, a finger, and what the tags explain ───────────────────

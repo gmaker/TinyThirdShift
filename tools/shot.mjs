@@ -77,6 +77,34 @@ const FRAMES = {
     g.tap(g.at('deck'), 1.2);
     g.shot('kinds_deck');
   },
+  /**
+   * Stamped cards: the first hand of a shift (the named ones are in it), a finger kept on one of them, three
+   * cards down where two may be played — one is stamped «срочно» — and the deck spread out.
+   */
+  stamps() {
+    const g = open(RoomScene, { deck: process.env.DECK || 'atk5.rush,def4.named,heal5.tenure,atk6.piece,pierce4.link,atk4,def3' });
+    g.step(3.5);
+    g.shot('stamps');
+    g.press(g.onCard(g.held()[0], 7.5, 4));
+    g.shot('stamps_tag');
+    g.away();
+    g.step(0.3);
+    for (const k of [0, 0, 1, 0]) g.tap(g.onCard(g.held()[k], 7.5, 4));      // two named shields, the urgent strike — and a third plain card is turned away
+    g.shot('stamps_played');
+    g.away();
+    g.tap(g.at('deck'), 1.2);
+    g.shot('stamps_deck');
+    // a stamped prize held up with its slip, and stamped cards on the supply manager's shelf
+    const p = open(RoomScene, { prize: true, shift: 5, stamps: true });
+    p.step(2.5);
+    p.tap(p.onCard(p.prizes()[1]), 2.2);
+    p.shot('stamps_prize');
+    const h = open(RoomScene, { shop: true, shift: 5, stamps: true });
+    h.step(3);
+    h.shot('stamps_shop');
+    h.tap(h.px(h.s3.nodesWith('offer_').filter(n => n.visible)[0].t), 0.6);
+    h.shot('stamps_shop_ask');
+  },
   /** The table as a turn begins. */
   table() {
     const g = open(RoomScene);

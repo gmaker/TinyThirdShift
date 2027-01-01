@@ -10,6 +10,10 @@
  * The last six kinds are the rare ones: they are printed on black stock, where o is gold and g is a
  * lighter grey (see CardMesh.js), so their pictures are drawn light on dark.
  *
+ * `stamps` are the 5×5 marks of the stamps a card may carry (see STAMPS in Rules.js), printed in the
+ * stamp's colour on a corner of the card inked black: ! urgent, a star for a named card, an arrow up for
+ * one that grows, a coin for one that pays, an arrow to the right for one that hands its bonus on.
+ *
  * art/build_room.py reads the block between the two markers to draw its preview samples —
  * keep that block valid JSON.
  */
@@ -220,6 +224,13 @@ export const CARD_ART = /*json*/{
     "............",
     ".....ww.....",
     ".....ww....."],
+  "stamps": {
+    "rush":   [".###.", ".###.", "..#..", ".....", "..#.."],
+    "named":  ["..#..", "#####", ".###.", ".#.#.", "#...#"],
+    "tenure": ["..#..", ".###.", "#.#.#", "..#..", "..#.."],
+    "piece":  [".###.", "#...#", "#.#.#", "#...#", ".###."],
+    "link":   ["..#..", "...#.", "#####", "...#.", "..#.."]
+  },
   "digits": {
     "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111",
     "4": "101101111001001", "5": "111100111001111", "6": "111100111101111", "7": "111001010010010",

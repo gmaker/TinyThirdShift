@@ -30,6 +30,12 @@ export const en = {
   'text.echo': 'STRIKE {0}, BACK IN YOUR HAND',
   'text.jam': 'EACH OF ITS CARDS IS {0} WEAKER',
   'text.moonlight': '+{0} COUPONS AND NOTHING ELSE',
+  // stamps: the same card, with one more thing it does
+  'stamp.rush': 'RUSH',           'stamp.rush.text': 'TAKES NO PLACE IN THE TURN',
+  'stamp.named': 'NAMED',         'stamp.named.text': 'IN YOUR FIRST HAND, ALWAYS +{0}',
+  'stamp.tenure': 'TENURE',       'stamp.tenure.text': '+1 FOR GOOD EACH TIME PLAYED',
+  'stamp.piece': 'PIECEWORK',     'stamp.piece.text': '+1 COUPON WHEN PLAYED',
+  'stamp.link': 'LINK',           'stamp.link.text': 'THE NEXT CARD +{0}',
 
   // the machine's programs and their traits
   'prog.ledger': 'LEDGER', 'prog.audit': 'AUDIT', 'prog.crunch': 'CRUNCH', 'prog.service': 'MAINTENANCE',
@@ -90,7 +96,7 @@ export const en = {
   'status.trait': '«{0}»: {1}',
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
   'note.amp': '+{0} CLOCK', 'note.breach': 'NO SHIELD', 'note.dodge': 'IT MISSES', 'note.self': '-{0} YOU',
-  'note.talons': '+{0} COUPON', 'note.full': 'RESERVE FULL',
+  'note.talons': '+{0} COUPON', 'note.full': 'RESERVE FULL', 'note.tenure': 'TENURE +1',
   // the word on a card that has had its say: what it added to the turn
   'fire.hit': 'STRIKE {0}', 'fire.pierce': 'PIERCE {0}', 'fire.shield': 'SHIELD {0}', 'fire.heal': 'HEALING +{0}',
   'fire.gear': 'NEXT +{0}', 'fire.amp': 'CLOCK +{0}', 'fire.counter': 'RECOIL {0}', 'fire.jam': 'STATIC -{0}',
@@ -99,6 +105,8 @@ export const en = {
   // the room: lines
   'say.shiftStart': '«{0}»: {1}.',
   'say.maxCards': 'NO MORE THAN {0} CARDS A TURN.',
+  'say.maxPlain': 'WITHOUT A RUSH STAMP - NO MORE THAN {0} CARDS A TURN.',
+  'say.tableFull': 'THE TABLE HAS {0} PLACES.',
   'say.passSure': 'A TURN WITH NO CARDS? PRESS «RUN» AGAIN.',
   'say.discardNeedsPick': 'DISCARD SWAPS THE CARDS ON THE TABLE. LAY SOME.',
   'say.noDiscards': 'NO DISCARDS LEFT.',
@@ -107,6 +115,7 @@ export const en = {
   'say.prize': 'THREE CARDS FELL OUT. ONE IS YOURS: PICK IT.',
   'say.prizeOpen': 'YOURS: {0}. THE OTHER TWO ARE NOT.',
   'say.prizeRare': 'OFF THE BOOKS: {0}. IT IS YOURS.',
+  'say.prizeStamp': 'A STAMPED CARD: {0}. IT IS YOURS.',
   'say.prizeTaken': 'INTO THE DECK: {0}.',
   'prize.take': 'KEEP IT',
   'say.deck': 'YOUR DECK: {0} CARDS.',

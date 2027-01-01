@@ -1,6 +1,6 @@
 import { GeomBuilder } from '../gfx/Geom.js';
 import { quat }        from '../math/m4.js';
-import { TYPES, printed } from './Rules.js';
+import { TYPES, STAMPS, printed } from './Rules.js';
 import { CARD_ART }    from './CardArt.js';
 
 /**
@@ -12,7 +12,8 @@ import { CARD_ART }    from './CardArt.js';
  * a 12 x 11 picture of what the card does.
  *
  * A rare card is told from the others at a glance: black stock in a gold frame, gold number, picture drawn
- * light on dark.
+ * light on dark. A stamped card is an ordinary one with its top right corner inked black and the stamp's
+ * mark on it, in the stamp's own bright colour.
  *
  * Local frame matches the markers exported in room.glb: the card lies in the XZ plane facing +Y with its
  * top edge towards -Z, so any pose taken from the scene (deck, reader, tray, slot) fits as is.
@@ -91,7 +92,14 @@ export function cardGeom(card, mats, { emit = 0 } = {}) {
       if (bits[b] === '1') rect(2.25 + i * 4 + b % 3, 1.5 + (b / 3 | 0), 3.25 + i * 4 + b % 3, 2.5 + (b / 3 | 0), print);
     }
   });
-  rect(2.25 + digits.length * 4, 1.5, rare ? 13.6 : 14, 2.4, tone);    // a tab of the same colour beside the number
+  const stamp = rare ? null : card.s;
+  // a tab of the same colour beside the number; on a stamped card the corner is the stamp's, and the tab stops short of it
+  const corner = digits.length > 1 ? 9.55 : 9.05;
+  if (!stamp || digits.length < 2) rect(2.25 + digits.length * 4, 1.5, rare ? 13.6 : stamp ? corner - 0.5 : 14, 2.4, tone);
+  if (stamp) {
+    rect(corner, 0.55, 14.45, 7, ink, 0.00045);
+    picture(CARD_ART.stamps[stamp], { '#': STAMPS[stamp].color }, corner + 0.2, 1.45, null, 0.0006);
+  }
   if (!rare) picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * 0.42), 0.00045);   // its shadow lifts the picture off the paper
   picture(ICON[card.t], palette(tone, ink, rare), 2, PICTURE_Y);
   return g.build();

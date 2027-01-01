@@ -22,13 +22,15 @@ import { en } from '../src/i18n/en.js';
 import { t, setLang } from '../src/i18n/I18n.js';
 import {
   MODS, PERKS, TYPES, SHIFTS, PRIZES, RARE_LIMIT, OVERLOAD_BACKFIRE, reading, tally, foeTally, jammed, resolve, effective, printed,
+  STAMPS, LINK_BONUS, NAMED_BONUS, TABLE, STAMP_PRICE, stampBonus, stampable, mayPlay, stackOf, served, playsPerTurn,
   shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
 } from '../src/game/Rules.js';
 import { LOOKS, lookOf } from '../src/game/Looks.js';
 import { ICON, cardGeom, handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
+import { CARD_ART } from '../src/game/CardArt.js';
 import { Tip, tipOf, wrap, WRAP, slipWrap } from '../src/gfx/Tip.js';
 import { perkSlip, PERK_SLIP, PERK_STUB, ROW_Y, ROW_H } from '../src/scenes/YardScene.js';
-import { PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_STUB, LINE_MAX } from '../src/scenes/RoomScene.js';
+import { PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_STUB, LINE_MAX, stampTip } from '../src/scenes/RoomScene.js';
 import { FontRu } from '../src/gfx/FontRu.js';
 import { W as SCREEN_W, H as SCREEN_H } from '../src/gfx/Renderer.js';
 import { wasLook, LOOK_HOLD, LOOK_MOVE } from '../src/input/Pointer.js';
@@ -52,6 +54,7 @@ for (const text of Object.values(code)) for (const m of text.matchAll(/'(prop\.[
 for (const id of Object.keys(TYPES)) { keys.add('type.' + id); keys.add('text.' + id); }
 for (const m of MODS)  { keys.add('mod.' + m.id); keys.add(`mod.${m.id}.desc`); }
 for (const p of PERKS) { keys.add('perk.' + p.id); keys.add(`perk.${p.id}.desc`); }
+for (const s of Object.keys(STAMPS)) { keys.add('stamp.' + s); keys.add(`stamp.${s}.text`); }
 for (const k of keys) if (!k.endsWith('.')) { ok(k in ru, `ru has no "${k}"`); ok(k in en, `en has no "${k}"`); }
 for (const k of Object.keys(ru)) ok(k in en, `en lacks "${k}"`);
 for (const k of Object.keys(en)) ok(k in ru, `ru lacks "${k}"`);
@@ -273,6 +276,22 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   for (const a of kinds) for (const b of kinds) {
     if (a < b) ok(ICON[a].join() !== ICON[b].join(), `cards "${a}" and "${b}" share a picture`);
   }
+  // stamps: each has a mark of its own, goes on some kinds and on no rare card or carbon paper, and a
+  // stamped card is the plain one with more printed on it
+  const stamps = Object.keys(STAMPS);
+  ok(stamps.length >= 5, 'stamps are missing');
+  for (const s of stamps) {
+    const mark = CARD_ART.stamps[s];
+    ok(mark?.length === 5 && mark.every(row => /^[#.]{5}$/.test(row)) && mark.join('').replace(/\./g, '').length >= 6, `stamp "${s}" has no 5x5 mark`);
+    ok(kinds.some(k => stampable(k, s)), `stamp "${s}" goes on no card`);
+    ok(kinds.every(k => !stampable(k, s) || (!TYPES[k].rare && !TYPES[k].blank)), `stamp "${s}" goes on a rare card or on carbon paper`);
+    ok(Math.max(...STAMPS[s].color) >= 0.8, `the mark of "${s}" is too dark for the black corner it is printed on`);
+    for (const k of kinds.filter(k => stampable(k, s))) for (const v of [7, 12]) {
+      try { ok(cardGeom({ t: k, v, s }, mats).pos.length > cardGeom({ t: k, v }, mats).pos.length, `a "${k}" stamped "${s}" looks like a plain one`); }
+      catch (e) { ok(false, `a "${k}" stamped "${s}" cannot be drawn: ${e.message}`); }
+    }
+  }
+  for (const a of stamps) for (const b of stamps) if (a < b) ok(CARD_ART.stamps[a].join() !== CARD_ART.stamps[b].join(), `stamps "${a}" and "${b}" share a mark`);
   const c = (t, v) => ({ t, v }), same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: got ${JSON.stringify(got)}`);
   same(reading([c('atk', 5), c('copy', 0)]).worth, [5, 5], 'carbon paper after a strike of 5 is a strike of 5');
   same(reading([c('def', 3), c('copy', 0)]).kinds, ['def', 'def'], 'carbon paper after a shield is a shield');
@@ -408,7 +427,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   }
   const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], crowbar: [3, 5],
                         smoke: [3, 5], overload: [9, 12], echo: [3, 5], jam: [2, 3], moonlight: [2, 3] })[k] ?? [5, 8]);
-  const seen = new Set(start.map(x => x.t)), first = {}, rareAt = {};
+  const seen = new Set(start.map(x => x.t)), first = {}, rareAt = {}, stampAt = {}, stampSeen = new Set();
   for (let stage = 1; stage < SHIFTS; stage++) {
     const open = new Set(kindsOpen(stage, all));
     ok(kindsOpen(stage, {}).every(k => !TYPES[k].perk && !TYPES[k].rare), `stage ${stage}: a kind is open without its perk`);
@@ -420,11 +439,15 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       ok(three.every(x => x.v >= range(x.t)[0] && x.v <= range(x.t)[1]), `stage ${stage}: a prize with a number out of range (${three.map(x => x.t + x.v)})`);
       ok(rare.length <= 1, `stage ${stage}: ${rare.length} rare cards in one prize`);
       if (rare.length) rareAt[stage] = (rareAt[stage] ?? 0) + 1;
+      ok(three.every(x => !x.s || stampable(x.t, x.s)), `stage ${stage}: a prize with a stamp that does not go on it (${three.map(x => x.t + ' ' + x.s)})`);
+      for (const x of three) if (x.s) { stampAt[stage] = (stampAt[stage] ?? 0) + 1; stampSeen.add(x.s); }
       for (const x of three) { seen.add(x.t); first[x.t] ??= stage; }
       for (const o of shopOffers([], all, stage, start)) {
         if (o.kind !== 'card') continue;
         ok(isRare(o.card) ? stage >= 3 : open.has(o.card.t), `stage ${stage}: the shelf has a kind that is not open yet (${o.card.t})`);
         ok(o.price >= 2 && o.price <= 8, `a ${o.card.t} ${o.card.v} costs ${o.price}`);
+        ok(!o.card.s || (stage >= 2 && stampable(o.card.t, o.card.s)), `stage ${stage}: the shelf has a ${o.card.t} stamped ${o.card.s}`);
+        if (o.card.s) stampSeen.add(o.card.s);
         seen.add(o.card.t);
       }
     }
@@ -441,6 +464,36 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   }
   for (const k of kinds) ok(seen.has(k), `card "${k}" never turns up in a deck, in a prize or on the shelf`);
   ok(!rareAt[1], 'a rare card after the very first shift');
+  ok(!stampAt[1], 'a stamped card after the very first shift');
+  for (let stage = 3; stage < SHIFTS; stage++) ok((stampAt[stage] ?? 0) > (stampAt[stage - 1] ?? 0) * 0.8, `stamped prizes do not get likelier towards stage ${stage}`);
+  for (const s of Object.keys(STAMPS)) ok(stampSeen.has(s), `the stamp "${s}" never turns up in a prize or on the shelf`);
+  {
+    // what the stamps do
+    const sc = (t, v, s) => ({ t, v, s });
+    same(effective([sc('atk', 5, 'link'), c('atk', 4)]), [5, 4 + LINK_BONUS], 'a link hands its bonus on');
+    same(effective([c('gear', 3), sc('def', 5, 'link'), c('heal', 4), c('atk', 2)]), [3, 8, 4 + LINK_BONUS, 2], 'a link takes a boost and hands on its own');
+    same(effective([sc('atk', 5, 'link'), c('amp', 2), c('atk', 4)]), [5, 2, 4 + LINK_BONUS + 2], 'the bonus of a link goes past an overclock to the card after it');
+    same(effective([sc('atk', 5, 'link'), c('copy', 0)]), [5, 5 + LINK_BONUS], 'carbon paper after a link repeats the card and takes the bonus');
+    ok(tally([sc('atk', 5, 'piece'), sc('def', 4, 'piece'), c('atk', 3)]).talons === 2, 'two piecework cards do not pay two coupons');
+    ok(tally([sc('atk', 5, 'piece')]).atk === 5 && tally([sc('atk', 5, 'rush'), sc('atk', 5, 'link'), sc('atk', 5, 'tenure')]).atk === 15 + LINK_BONUS, 'a stamp other than the named one changes what the card itself is worth');
+    same(effective([sc('def', 4, 'named'), sc('gear', 2, 'named'), c('atk', 5)]), [4 + NAMED_BONUS, 2 + NAMED_BONUS, 5 + 2 + NAMED_BONUS], 'a named card is worth more wherever it stands');
+    same(effective([sc('atk', 5, 'named'), c('copy', 0)]), [5 + NAMED_BONUS, 5], 'carbon paper repeats the number printed on a named card');
+    const plays = playsPerTurn([]), plain = Array(plays).fill(c('atk', 3));
+    ok(!mayPlay(c('def', 3), plain, []) && mayPlay(sc('def', 3, 'rush'), plain, []), 'a rush card does not go down on top of a full turn');
+    ok(mayPlay(c('def', 3), [sc('atk', 3, 'rush'), c('atk', 3)], []), 'a rush card on the table takes the place of a plain one');
+    ok(!mayPlay(sc('def', 3, 'rush'), Array(TABLE).fill(sc('atk', 3, 'rush')), []), `more than ${TABLE} cards go down on a table of ${TABLE} places`);
+    ok(mayPlay(c('atk', 3), Array(3).fill(c('atk', 3)), ['hand3', 'hand4']) && !mayPlay(sc('atk', 3, 'rush'), Array(4).fill(c('atk', 3)), ['hand3', 'hand4']), 'four hands and the table do not agree');
+    const deck = [...starterDeck({}), sc('heal', 5, 'named'), sc('atk', 5, 'named'), sc('atk', 5, 'tenure')];
+    for (let k = 0; k < 50; k++) {
+      const pile = stackOf(deck);
+      ok(pile.length === deck.length && pile.slice(-2).every(x => x.s === 'named') && pile.slice(0, -2).every(x => x.s !== 'named'), 'named cards are not on top of the stack');
+      ok(pile.every(x => deck.includes(x.of) && x !== x.of), 'a card of the stack does not know its card of the deck');
+    }
+    const pile = stackOf(deck), old = pile.find(x => x.s === 'tenure'), other = pile.find(x => !x.s);
+    same(served([old, other]).map(x => x.s), ['tenure'], 'tenure');
+    ok(old.v === 6 && deck[deck.length - 1].v === 6 && other.v === other.of.v, 'a card that has served did not grow for good');
+  }
+  console.log(`stamped prizes per 100 cards, by shift: ${[...Array(SHIFTS - 1).keys()].map(i => Math.round((stampAt[i + 1] ?? 0) / 18)).join(' ')}`);
   for (let stage = 3; stage < SHIFTS; stage++) ok((rareAt[stage] ?? 0) > (rareAt[stage - 1] ?? 0) * 0.8, `rare prizes do not get likelier towards stage ${stage}`);
   const special = kinds.filter(k => TYPES[k].from);
   ok(special.every(k => first[k] === TYPES[k].from), `special kinds do not come in on their shift: ${special.map(k => k + ' ' + first[k])}`);
@@ -468,6 +521,28 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     for (const verb of Object.keys(ru).filter(k => k.startsWith('do.'))) for (const how of ['tip.tap', 'tip.click']) {
       const foot = t(how, t(verb, 8));
       ok(foot.length <= WRAP, `${lang}: "${foot}" is too long for the bottom of a tag`);
+    }
+    // a stamp: what it does fits a tag, and a line that names a stamped card fits the screen
+    for (const s of Object.keys(STAMPS)) {
+      const text = t(`stamp.${s}.text`, stampBonus(s)), lines = wrap(text);
+      ok(!/\{\d\}/.test(text) && lines.length <= 2 && lines.every(l => l.length <= WRAP), `${lang}: the tag does not hold what the stamp "${s}" does (${lines.join(' / ')})`);
+      ok(t('stamp.' + s).length + 2 <= WRAP, `${lang}: the name of the stamp "${s}" is too long`);
+      for (const k of kinds.filter(k => stampable(k, s))) {
+        const name = `${t('type.' + k)} 12 «${t('stamp.' + s)}»`;
+        for (const line of [t('say.prizeOpen', name), t('say.prizeStamp', name), t('say.prizeTaken', name), t('shop.toDeck', name), t('shop.scrapped', name, 30)]) {
+          saidFits(lang, 'a line about a stamped card', line);
+        }
+        // the slips a stamped card is read from: beside a prize, and at the bottom of the hatch
+        const tip = foot => ({ title: t('type.' + k), num: 12, text: t('text.' + k, 12, OVERLOAD_BACKFIRE), foot, stamp: stampTip(s) });
+        for (const [slip, feet, what] of [[PRIZE_SLIP, [t('foot.have', 12), t('foot.new')], 'prize'], [ASK_SLIP, [t('tip.click', t('do.buy', 99)), t('shop.poor', 99, 99)], 'hatch']]) {
+          for (const foot of feet) {
+            const m = Tip.measure(tip(foot), slipWrap(slip.w));
+            ok(m.h <= slip.h && m.w <= slip.w, `${lang}: the ${what} slip of a "${k}" stamped "${s}" is ${m.w}x${m.h}, the place for it ${slip.w}x${slip.h}`);
+          }
+        }
+        const hung = Tip.measure(tip(t('tip.tap', t('do.play'))));
+        ok(hung.w <= SCREEN_W - 6 && hung.h <= 96, `${lang}: the tag of a "${k}" stamped "${s}" is ${hung.w}x${hung.h}`);
+      }
     }
     const now = wrap(t('text.copy') + '\n' + t('text.copyNow', `${t('type.overload')} 14`));
     ok(now.length <= 3 && now.every(l => l.length <= WRAP), `${lang}: carbon paper cannot say what it has turned into (${now})`);

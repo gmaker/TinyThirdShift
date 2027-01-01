@@ -8,12 +8,13 @@ import { W, H }        from '../gfx/Renderer.js';
 import { mat4, quat, lerp, lerp3 } from '../math/m4.js';
 import { Tweens, easeOut, linear } from '../game/Tween.js';
 import { cardGeom, handPose, heldPose, gridLayout, CARD_W, CARD_H } from '../game/CardMesh.js';
+import { CARD_ART }    from '../game/CardArt.js';
 import { wasLook }     from '../input/Pointer.js';
 import { Save }        from '../game/Save.js';
 import { LOOKS, lookOf } from '../game/Looks.js';
 import { t }           from '../i18n/I18n.js';
 import {
-  HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE,
+  HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE, TABLE, STAMPS, STAMP_PRICE, stampBonus, stampable, stamped, mayPlay, stackOf, served,
   doorChoices, programOf, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, mirrored, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
@@ -121,17 +122,21 @@ const PROPS = [
 const DUST = { n: 40, min: [-0.62, 0.86, -0.62], max: [0.62, 1.80, 0.55], lamp: [0, 2.1, 0.18], spread: 0.80 };
 
 const signed = n => (n > 0 ? '+' : '') + n;
-/** A card by name: its kind and its number; a kind that has no number (carbon paper) goes by the kind alone. */
-const cardName = c => (TYPES[c.t].blank ? t('type.' + c.t) : `${t('type.' + c.t)} ${c.v}`);
+/** A card by name: its kind and its number, and its stamp if it has one; a kind that has no number (carbon paper) goes by the kind alone. */
+const cardName = c => (TYPES[c.t].blank ? t('type.' + c.t) : `${t('type.' + c.t)} ${c.v}`) + (c.s ? ` «${t('stamp.' + c.s)}»` : '');
+/** The stamp of a card as its tag shows it: the mark that is on the card, the stamp's name and what it does. */
+export const stampTip = s => ({ name: t('stamp.' + s), text: t(`stamp.${s}.text`, stampBonus(s)), mark: CARD_ART.stamps[s], color: printColor(STAMPS[s].color) });
 /**
- * The tag of a card: its name and number on a strip of its colour, what it does, and `foot` under the perforation.
+ * The tag of a card: its name and number on a strip of its colour, what it does — and what its stamp does,
+ * if it has one — and `foot` under the perforation.
  * @returns {import('../gfx/Tip.js').TipData}
  */
 function cardTip(card, mats, foot) {
   const type = TYPES[card.t];
   return { title: t('type.' + card.t), num: type.blank ? '' : card.v, rare: !!type.rare,
            color: printColor(type.color ?? mats['suit_' + type.suit].color),
-           text: t('text.' + card.t, card.v, OVERLOAD_BACKFIRE), foot };
+           text: t('text.' + card.t, card.v, OVERLOAD_BACKFIRE), foot,
+           ...(card.s ? { stamp: stampTip(card.s) } : {}) };
 }
 const TRAIT_INK = [176, 138, 84];
 /** What is written on the sign over a door and on the key that swaps your cards; and on the red button. */
@@ -144,7 +149,7 @@ const STUB_YES = [70, 128, 76], STUB_NO = [150, 64, 52];
  * itself would cover the two cards on the tray that are there to be looked at.
  */
 export const PRIZE_HELD = { x: -0.112, y: -0.236, scale: 1.0 };
-export const PRIZE_SLIP = { x: 100, y: 296, w: 134, h: 68 }, PRIZE_STUB = { x: 100, y: 370, w: 134, h: 36 };
+export const PRIZE_SLIP = { x: 100, y: 278, w: 134, h: 86 }, PRIZE_STUB = { x: 100, y: 370, w: 134, h: 36 };
 /**
  * At the hatch and in the corridor a press cannot be taken back, so the thing pointed at is read first: off a
  * slip at the bottom of the screen. Under the slip, for a finger, lies the stub that does it.
@@ -549,8 +554,9 @@ export class RoomScene extends Scene {
       results: [],
     };
     if (dbg.trait) for (const e of enemies) if (e) e.trait = dbg.trait;
-    const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)/g)].filter(m => m[1] in TYPES)
-      .map(m => ({ t: m[1], v: TYPES[m[1]].blank ? 0 : Number(m[2]) }));
+    // «atk5,def4.rush»: a strike 5 and a shield 4 stamped «срочно»
+    const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)(?:\.([a-z]+))?/g)].filter(m => m[1] in TYPES)
+      .map(m => ({ t: m[1], v: TYPES[m[1]].blank ? 0 : Number(m[2]), ...(m[3] in STAMPS && stampable(m[1], m[3]) ? { s: m[3] } : {}) }));
     if (forced.length) this.#run.deck = [...forced, ...forced.map(c => ({ ...c }))];     // twice over, so the pile does not run dry
     this.#syncMods();
     this.#syncReprimands();
@@ -561,7 +567,7 @@ export class RoomScene extends Scene {
     const foeMax = dbg.foeHp || foe.hp, hpMax = dbg.hp || maxHp(run.mods, perks);
     this.#duel = {
       foe, foeMax, foeHp: foeMax, hpMax, hp: hpMax, discards: discardsPerShift(run.mods, perks),
-      size: handSize(foe), turn: 0, draw: shuffle(run.deck.map(c => ({ ...c }))), used: [], move: [],
+      size: handSize(foe), turn: 0, draw: stackOf(run.deck), used: [], move: [],
       power: 0,               // overclock gathered in this shift: every strike of yours is that much stronger
     };
     this.#hand    = Array(HAND_SIZE).fill(null);
@@ -711,9 +717,17 @@ export class RoomScene extends Scene {
     });
   }
 
+  /** The places lit on the table: as many as you may play, and one more for every card stamped «срочно» you hold. */
+  #places() {
+    return Math.min(TABLE, playsPerTurn(this.#run.mods) + this.#hand.filter(c => c && c.card.s === 'rush').length);
+  }
+
   #toProgram(c) {
-    const max = playsPerTurn(this.#run.mods);
-    if (this.#program.length >= max) { this.#fx('deny'); return this.#say(t('say.maxCards', max)); }
+    const max = playsPerTurn(this.#run.mods), laid = this.#program.map(p => p.card);
+    if (!mayPlay(c.card, laid, this.#run.mods)) {
+      this.#fx('deny');
+      return this.#say(laid.length >= TABLE ? t('say.tableFull', TABLE) : laid.some(x => x.s === 'rush') ? t('say.maxPlain', max) : t('say.maxCards', max));
+    }
     this.#program.push(c);
     this.#passArmed = false;
     this.#fx('card');
@@ -806,6 +820,9 @@ export class RoomScene extends Scene {
       if (d.hp !== hp0)     this.#pop(signed(d.hp - hp0), this.#above('tablo_out_window'), d.hp < hp0 ? RED : GREEN);
       if (d.foeHp < foe0) { this.#faceTmp = 'hurt'; this.#faceT = 0.9; }
       if (d.hp < hp0)     this.#flash = 0.4;
+      // a card stamped «выслуга» has served once more: from now on it is worth one more
+      mine.forEach((c, i) => { if (c.card.s === 'tenure') { const at = this.#slotPose[i].t; this.#pop(t('note.tenure'), [at[0], at[1] + 0.04, at[2]], GREEN); } });
+      served(played);
       if (out.you.talons) {                              // a job on the side pays on the spot
         this.#run.talons += out.you.talons;
         this.#pop(signed(out.you.talons), null, YELLOW);
@@ -982,7 +999,7 @@ export class RoomScene extends Scene {
    */
   #dealPrize() {
     const s3 = this.#s3, run = this.#run, S = [FOE_SCALE, FOE_SCALE, FOE_SCALE];
-    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks);
+    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks).map(c => (this.#ctx.debug.stamps ? stamped(c, 1) : c));
     this.#phase   = 'busy';
     this.#opened  = null;
     this.#compute = 0.7;                                   // the dead box shudders as they come out
@@ -1052,7 +1069,7 @@ export class RoomScene extends Scene {
     rest.forEach((o, i) => this.#turnOver(o, 0.4 + i * 0.2, 0, MISSED_SHADE));
     this.#tw.after(0.4 + rest.length * 0.2 + 0.35, () => {
       this.#phase = 'taken';
-      this.#say(t(rare ? 'say.prizeRare' : 'say.prizeOpen', cardName(e.card)), 1e9);
+      this.#say(t(rare ? 'say.prizeRare' : e.card.s ? 'say.prizeStamp' : 'say.prizeOpen', cardName(e.card)), 1e9);
     });
   }
 
@@ -1113,6 +1130,7 @@ export class RoomScene extends Scene {
     for (const o of this.#offers) s3.remove(o.node);
     const run = this.#run;
     const goods = [...shopOffers(run.mods, this.#save.perks, run.shift + 1, run.deck), { kind: 'scrap', price: SCRAP_PRICE }];
+    if (this.#ctx.debug.stamps) for (const o of goods) if (o.kind === 'card' && !o.card.s && (o.card = stamped(o.card, 1)).s) o.price += STAMP_PRICE;
     this.#offers = goods.map((offer, cell) => {
       const slot = this.#shelf[cell];
       let node;
@@ -1355,8 +1373,8 @@ export class RoomScene extends Scene {
       const tg = add(c.node, tip, () => (at >= 0 ? this.#toHand(c) : this.#toProgram(c)), t(at >= 0 ? 'do.back' : 'do.play'));
       if (at < 0) tg.held = c;
     }
-    const plays = playsPerTurn(run.mods);
-    this.#marks.forEach((n, k) => add(n, k < plays ? t('hint.slot', k + 1) : t('hint.slotLocked')));
+    const plays = playsPerTurn(run.mods), places = this.#places();
+    this.#marks.forEach((n, k) => add(n, k < places ? t('hint.slot', k + 1) : t('hint.slotLocked')));
     const program = e => ({ title: `«${t('prog.' + e.id)}»`, text: t('trait.' + (e.trait ?? 'plain')) });
     const unknown = { title: t('route.unknown'), text: t('route.unknownText') };       // a shift whose door you have not picked yet
     // the lamps and the toggles are too small to tell apart with a finger: under one, either stand reads out whole
@@ -1617,9 +1635,6 @@ export class RoomScene extends Scene {
       tg.lamp.override = on ? m.lamp_green : m.lamp_off;
       tg.nut.override  = on ? m.chrome : m.metal;
     });
-    // a place for a card is lit only if you may play that many
-    const plays = playsPerTurn(this.#run.mods);
-    this.#marks.forEach((n, k) => { n.tint = k < plays ? [1, 1, 1, 1] : [0.22, 0.24, 0.22, 1]; });
   }
 
   /** The route of the quarter: green for a shift won, red for one lost, the current one blinks (see #animateRoom). */
@@ -1647,6 +1662,9 @@ export class RoomScene extends Scene {
       n.override = h - Math.floor(h) > 0.5 ? colours[i % 4] : m.lamp_off;
     });
     this.#beacon.override = Math.sin(time * 2.2) > 0.2 ? m.lamp_red : m.lamp_off;
+    // a place for a card is lit only if a card may go there this turn
+    const places = this.#places();
+    this.#marks.forEach((n, k) => { n.tint = k < places ? [1, 1, 1, 1] : [0.22, 0.24, 0.22, 1]; });
     const now = this.#route[run.shift];
     if (now && !run.results[run.shift]) now.override = time % 1 < 0.6 ? m.lamp_amber : m.lamp_off;
 

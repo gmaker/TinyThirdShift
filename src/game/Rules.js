@@ -6,7 +6,8 @@
  * (three or four once you have bought the extra hands), in order, and both sides resolve at once. Whoever runs out of reserve loses the shift.
  *
  * Three layers of growth:
- *   cards   — one of three face-down ones after every duel won, more from the supply manager; last for the run
+ *   cards   — one of three face-down ones after every duel won, more from the supply manager; last for the run.
+ *             Now and then one of them is stamped: the same card, with one more thing it does
  *   modules — toggles on the console, last for the run
  *   perks   — bought with seniority in the personnel office, last forever (see Save.js)
  */
@@ -35,8 +36,9 @@
  */
 /**
  * `v` is what the card is worth; `plus` is the part of it added on top of the printed number (the machine's
- * traits do that), so a card with v 6 and plus 2 is printed as 4 and shown as 4 +2.
- * @typedef {{ t: CardType, v: number, plus?: number, hidden?: boolean }} Card
+ * traits do that), so a card with v 6 and plus 2 is printed as 4 and shown as 4 +2. `s` is the stamp on it,
+ * if it has one (see STAMPS). A card on the stack of a shift is a copy; `of` is the card of the deck it stands for.
+ * @typedef {{ t: CardType, v: number, plus?: number, hidden?: boolean, s?: Stamp, of?: Card }} Card
  */
 
 /**
@@ -64,6 +66,34 @@ export const TYPES = {
 /** The kinds that count as a strike for the overclock and the amplifier module. */
 const STRIKES = new Set(['atk', 'echo']);
 
+/**
+ * Stamps. A card of any plain or special kind may carry one: it is the same card, with one more thing it
+ * does. A stamped card is a find — now and then one is among the three a beaten program drops, now and
+ * then the supply manager has one, dearer than the same card without it.
+ *   rush   — «срочно»: takes no place in the turn: it goes down on top of the cards you may play
+ *   named  — «именная»: always in the hand a shift starts with, and always worth NAMED_BONUS more than it says
+ *   tenure — «выслуга»: its number grows by one, for good, every time it is played
+ *   piece  — «сдельная»: a coupon every time it is played
+ *   link   — «связка»: the card after it is LINK_BONUS stronger
+ * `not` lists the kinds a stamp is not put on: it would do nothing there, or far too much (an overclock
+ * that grows with every play). `w` is how often it turns up next to the others. `color` is the mark's own,
+ * a bright one: it is printed on a corner of the card inked black, for every kind of card has a colour
+ * already. Names are in src/i18n, the marks in CardArt.js.
+ * @typedef {'rush'|'named'|'tenure'|'piece'|'link'} Stamp
+ */
+export const STAMPS = {
+  rush:   { color: [0.95, 0.16, 0.10], w: 2 },
+  named:  { color: [0.28, 0.55, 1.00], w: 3, not: ['amp'] },
+  tenure: { color: [0.25, 0.85, 0.32], w: 3, not: ['amp'] },
+  piece:  { color: [1.00, 0.68, 0.10], w: 3 },
+  link:   { color: [0.80, 0.42, 1.00], w: 3, not: ['gear', 'amp'] },
+};
+export const LINK_BONUS = 2, NAMED_BONUS = 2;
+/** The number a stamp's wording carries, if it has one. */
+export const stampBonus = s => ({ link: LINK_BONUS, named: NAMED_BONUS })[s];
+/** Whether a card of kind `t` may carry the stamp `s`: rare cards and carbon paper take none. */
+export const stampable = (t, s) => !TYPES[t].rare && !TYPES[t].blank && !STAMPS[s].not?.includes(t);
+
 export const HAND_SIZE       = 5;
 export const BASE_PLAYS      = 2;
 export const BASE_DISCARDS   = 2;
@@ -71,6 +101,7 @@ export const BASE_HP         = 20;
 export const BASE_REPRIMANDS = 3;
 export const MOD_SLOTS       = 6;
 export const SHIFTS          = 8;
+export const TABLE           = 4;       // places for your cards on the table: no turn takes more, whatever the cards
 export const MIN_DECK        = 8;
 export const SCRAP_PRICE     = 2;
 export const PRIZES          = 3;       // face-down cards a beaten program drops; you pick one of them, blind
@@ -234,6 +265,8 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * the second sheet repeats the card and the copy before it — twice the number — the third four times. An overclock card is never boosted — it raises
  * `power` by exactly its number, and strikes after it (this turn and every later one, echoes included) get that much.
  * A ram adds the whole turn's shield, wherever the shields stand in the order.
+ * A card stamped «связка» hands LINK_BONUS on to the card after it, the way a boost would — and does its own work too;
+ * one stamped «именная» is worth NAMED_BONUS more wherever it stands.
  * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
  * boost with no card after it to take it.
  * @param {Card[]} cards
@@ -256,11 +289,12 @@ export function reading(cards, mods = [], power = 0) {
     const k = kinds[i];
     if (!k) return 0;
     if (k === 'amp') { power += base[i]; return base[i]; }
-    let v = base[i] + (i === 0 && has('first') ? 2 : 0);
+    let v = base[i] + (i === 0 && has('first') ? 2 : 0) + (c.s === 'named' ? NAMED_BONUS : 0);
     if (k === 'gear') { bonus += v; waiting.push(i); return v; }
     v += bonus;
     waiting = [];                       // the boosts before this card have found their card
     if (!has('fuse')) bonus = 0;
+    if (c.s === 'link') bonus += LINK_BONUS;
     if (STRIKES.has(k)) v += power + (has('boost') ? 1 : 0);
     if (k === 'heal' && has('thermos')) v += 2;
     return v;
@@ -287,7 +321,7 @@ export function effective(cards, mods = [], power = 0) {
  * What a set of cards adds up to, in play order. `power` in the result is the overclock after these cards.
  * The rare kinds leave their own marks: `breach` (the other side's shield does not count), `dodge` (its
  * strikes miss), `self` (damage you do to yourself), `jam` (each of its cards is that much weaker) and
- * `talons` (coupons earned on the spot).
+ * `talons` (coupons earned on the spot — a card stamped «сдельная» earns one as well).
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]
@@ -310,6 +344,7 @@ export function tally(cards, mods = [], power = 0) {
     if (k === 'overload')  { r.atk += v; r.self += OVERLOAD_BACKFIRE; }
     if (k === 'jam')       r.jam     += v;
     if (k === 'moonlight') r.talons  += v;
+    if (cards[i].s === 'piece') r.talons += 1;
   });
   if (has('combo') && cards.length >= 3 && read.kinds[0] && read.kinds.every(k => k === read.kinds[0])) r.extra = 5;
   return r;
@@ -373,6 +408,15 @@ export function settle(hp, max, dmg, heal) {
 const lvl = (perks, id) => perks?.[id] ?? 0;
 
 export function playsPerTurn(mods)            { return BASE_PLAYS + (mods.includes('hand3') ? 1 : 0) + (mods.includes('hand4') ? 1 : 0); }
+/**
+ * Whether `card` may go down next to the cards already `laid`: a card stamped «срочно» takes none of the
+ * plays of a turn, but the table has TABLE places and no more.
+ * @param {Card} card
+ * @param {Card[]} laid
+ */
+export function mayPlay(card, laid, mods) {
+  return laid.length < TABLE && (card.s === 'rush' || laid.filter(c => c.s !== 'rush').length < playsPerTurn(mods));
+}
 export function handSize(enemy)               { return HAND_SIZE - (enemy.trait === 'cut' ? 1 : 0); }
 export function discardsPerShift(mods, perks) { return BASE_DISCARDS + (mods.includes('discard') ? 2 : 0) + lvl(perks, 'pack'); }
 export function maxHp(mods, perks)            { return BASE_HP + (mods.includes('nerves') ? 6 : 0) + 3 * lvl(perks, 'tough'); }
@@ -411,6 +455,28 @@ export function shuffle(arr, rnd = Math.random) {
 
 // ── New cards: what a beaten program drops and what the supply manager sells ──
 
+/**
+ * The stack a shift is played from (dealt from its end): the deck shuffled, the cards stamped «именная» on
+ * top of it — they are in the first hand. Each card of the stack is a copy that remembers the card of the deck.
+ * @param {Card[]} deck
+ * @returns {Card[]}
+ */
+export function stackOf(deck, rnd = Math.random) {
+  const pile = shuffle(deck.map(c => ({ ...c, of: c })), rnd);
+  return [...pile.filter(c => c.s !== 'named'), ...pile.filter(c => c.s === 'named')];
+}
+
+/**
+ * The cards just played that are stamped «выслуга» grow by one — on the stack and in the deck, so for good.
+ * @param {Card[]} played
+ * @returns {Card[]} the ones that grew
+ */
+export function served(played) {
+  const grown = played.filter(c => c.s === 'tenure');
+  for (const c of grown) { c.v++; if (c.of) c.of.v++; }
+  return grown;
+}
+
 export const isRare = card => !!TYPES[card.t].rare;
 export const rareCount = deck => deck.filter(isRare).length;
 const RARES = Object.keys(TYPES).filter(k => TYPES[k].rare);
@@ -436,6 +502,20 @@ function valueOf(t, rnd, top = 1) {
   if (TYPES[t].blank) return 0;
   const [lo, hi] = VALUES[t] ?? [5, 8];
   return lo + Math.min(hi - lo, Math.floor(rnd() * top * (hi - lo + 1)));
+}
+
+/**
+ * Stamps come in after the second shift. By stage: the chance that a card a beaten program drops is a
+ * stamped one; a card on the supply manager's shelf is one with STAMP_SHOP_ODDS, and costs STAMP_PRICE more.
+ */
+const STAMP_FROM = 2, STAMP_ODDS = [0, 0, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4], STAMP_SHOP_ODDS = 0.3;
+export const STAMP_PRICE = 2;
+/** The card as it is, or — with the chance `odds` — the same card with a stamp that goes on its kind. A card that has a stamp keeps it. */
+export function stamped(card, odds, rnd = Math.random) {
+  if (card.s || !(rnd() < odds)) return card;
+  const fit = {};
+  for (const s of Object.keys(STAMPS)) if (stampable(card.t, s)) fit[s] = STAMPS[s].w;
+  return Object.keys(fit).length ? { ...card, s: weighted(fit, rnd) } : card;
 }
 
 /** By stage: the chance that one of the three cards a beaten program drops is a rare one. */
@@ -468,18 +548,18 @@ export function prizeCards(stage, deck = [], perks = {}, rnd = Math.random) {
     kinds[Math.floor(rnd() * kinds.length)] = from[Math.floor(rnd() * from.length)];
   }
   const top = 0.3 + 0.5 * Math.min(1, stage / (SHIFTS - 1));
-  return shuffle(kinds.map(t => ({ t, v: valueOf(t, rnd, TYPES[t].rare ? 1 : top) })), rnd);
+  return shuffle(kinds.map(t => stamped({ t, v: valueOf(t, rnd, TYPES[t].rare ? 1 : top) }, STAMP_ODDS[stage] ?? 0, rnd)), rnd);
 }
 
-/** A card's price goes by its number; the kinds whose number is small by nature are priced apart, and a rare one costs what it costs. */
-const cardPrice = c => TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
-                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0);
+/** A card's price goes by its number; the kinds whose number is small by nature are priced apart, a rare one costs what it costs, and a stamp is paid for on top. */
+const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
+                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0)) + (c.s ? STAMP_PRICE : 0);
 const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
 
 /**
  * Three things on the supply manager's shelf: two strong cards and, if any is left, one module. The cards
  * are of the kinds that are open by now (see kindsOpen); late in the quarter one of them may be a rare one,
- * if the deck has room for it.
+ * if the deck has room for it, and from the second shift on a card may be a stamped one.
  * @param {number} [stage]  the number of the shift just won
  * @param {Card[]} [deck]
  * @returns {({ kind: 'card', card: Card, price: number } | { kind: 'mod', mod: object, price: number })[]}
@@ -487,7 +567,10 @@ const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
 export function shopOffers(ownedMods, perks, stage = SHIFTS, deck = [], rnd = Math.random) {
   const pool = {};
   for (const k of kindsOpen(stage, perks)) pool[k] = SHOP_WEIGHT[k] ?? 2;
-  const offer = t => { const c = { t, v: valueOf(t, rnd) }; return { kind: 'card', card: c, price: cardPrice(c) }; };
+  const offer = t => {
+    const c = stamped({ t, v: valueOf(t, rnd) }, stage >= STAMP_FROM ? STAMP_SHOP_ODDS : 0, rnd);
+    return { kind: 'card', card: c, price: cardPrice(c) };
+  };
   const card = () => offer(weighted(pool, rnd));
   const offers = [card(), card()];
   if (stage >= RARE_SHOP_FROM && rareCount(deck) < RARE_LIMIT && rnd() < RARE_SHOP_ODDS) {
