@@ -8,6 +8,7 @@ export const ru = {
   'type.atk': 'РАЗРЯД', 'type.def': 'ЩИТ', 'type.heal': 'ОТДЫХ', 'type.gear': 'ФОРСАЖ',
   'type.pierce': 'ПРОБОЙ', 'type.counter': 'ОТДАЧА', 'type.drain': 'ОТКАЧКА',
   'type.copy': 'КОПИРКА', 'type.ram': 'ТАРАН', 'type.amp': 'РАЗГОН',
+  'type.guard': 'БРОНЬ', 'type.heat': 'ПЕРЕГРЕВ',
   'text.atk': 'НАНОСИТ {0} УРОНА',
   'text.def': 'ГАСИТ {0} УРОНА В ЭТОТ ХОД',
   'text.heal': 'ВОССТАНАВЛИВАЕТ {0}',
@@ -21,6 +22,8 @@ export const ru = {
   'text.copyNone': 'СЛЕВА ПУСТО - НЕ СРАБОТАЕТ',
   'text.ram': '{0} УРОНА ПЛЮС ВАШ ЩИТ В ЭТОТ ХОД',
   'text.amp': 'РАЗРЯДЫ ПОСЛЕ НЕЕ +{0} ДО КОНЦА СМЕНЫ',
+  'text.guard': 'ГАСИТ {0} УРОНА, ОСТАТОК НЕ СГОРАЕТ',
+  'text.heat': 'ЭВМ ТЕРЯЕТ {0} В НАЧАЛЕ КАЖДОГО ХОДА',
   // редкие, неучтенные карты: в колоде их не больше двух
   'type.crowbar': 'ЛОМ', 'type.smoke': 'ПЕРЕКУР', 'type.overload': 'ПЕРЕГРУЗКА',
   'type.echo': 'ЭХО', 'type.jam': 'ПОМЕХИ', 'type.moonlight': 'ХАЛТУРА',
@@ -102,10 +105,13 @@ export const ru = {
   'note.shield': '+{0} ЩИТ', 'note.heal': '+{0} ЛЕЧ', 'note.combo': '+{0} СЕРИЯ', 'note.mirror': '+{0} ОТРАЖ',
   'note.amp': '+{0} РАЗГОН', 'note.breach': 'ЩИТ СНЯТ', 'note.dodge': 'ЭВМ МИМО', 'note.self': '-{0} ВАМ',
   'note.talons': '+{0} ТАЛОН', 'note.full': 'ЗАПАС ПОЛОН', 'note.tenure': 'ВЫСЛУГА +1', 'note.accept': 'АКТ ПОДПИСАН', 'note.eternal': 'ВЕЧНАЯ +{0}',
+  'note.guard': 'БРОНЬ {0}', 'note.guardLeft': 'БРОНЬ {0}, ОСТАНЕТСЯ {1}',
+  'note.heat': 'ПЕРЕГРЕВ: -{0} В ХОД', 'note.heatTick': 'ПЕРЕГРЕВ -{0}',
   'note.shock': 'УДАРНИК: 1-Я КАРТА ×2',
   // слово на карте, когда она сработала: что она внесла в счет хода
   'fire.hit': 'УДАР {0}', 'fire.pierce': 'ПРОБОЙ {0}', 'fire.shield': 'ЩИТ {0}', 'fire.heal': 'ЛЕЧЕНИЕ +{0}',
   'fire.gear': 'ДАЛЬШЕ +{0}', 'fire.amp': 'РАЗГОН +{0}', 'fire.counter': 'ОТДАЧА {0}', 'fire.jam': 'ПОМЕХИ -{0}',
+  'fire.guard': 'БРОНЬ {0}', 'fire.heat': 'ПЕРЕГРЕВ +{0}',
   'fire.talons': 'ТАЛОНЫ +{0}', 'fire.idle': 'ВПУСТУЮ', 'fire.miss': 'МИМО',
 
   // зал: реплики
@@ -201,6 +207,7 @@ export const ru = {
   'calc.foeHit': 'ЕЕ УДАР {0} - ВАШ ЩИТ {1} = {2}', 'calc.dodge': 'ЕЕ УДАР ПРОЙДЕТ МИМО',
   'calc.pierce': 'ПРОБОЙ {0}', 'calc.counter': 'ОТДАЧА {0}', 'calc.mirror': 'ОТРАЖЕНИЕ {0}', 'calc.combo': 'СЕРИЯ {0}',
   'calc.self': 'ПЕРЕГРУЗКА {0}', 'calc.heal': 'ЛЕЧЕНИЕ +{0}', 'calc.full': 'ЗАПАС ПОЛОН',
+  'calc.guard': 'БРОНИ ОСТАНЕТСЯ {0}', 'calc.heat': 'ПОТОМ ПЕРЕГРЕВ -{0}',
   'calc.none': 'НИЧЕГО НЕ ИЗМЕНИТСЯ', 'calc.blind': 'СКРЫТАЯ КАРТА НЕ В СЧЕТ',
 
   // зал: вещи, которые просто стоят

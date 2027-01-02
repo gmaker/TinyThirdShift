@@ -15,7 +15,7 @@ import { LOOKS, lookOf } from '../game/Looks.js';
 import { t }           from '../i18n/I18n.js';
 import {
   HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE, TABLE, STAMPS, STAMP_PRICE, stampBonus, stampable, stamped, mayPlay, stackOf, served,
-  isGold, gildable, gilded, cardPrice, stillPlayed, comesBack, accepted, AWARDS, carried, shockOf, prizeShown, sealChoices,
+  isGold, gildable, gilded, cardPrice, stillPlayed, comesBack, accepted, AWARDS, carried, shockOf, prizeShown, sealChoices, guardLeft, overheated,
   doorChoices, programOf, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, mirrored, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
@@ -67,8 +67,8 @@ const FAR_Z = -0.30, NEAR_Z = 0.30, FAR_SHADE = 0.2;
 const SHELF_CARD = 1.25;
 /** The deck fanned out for a write-off: how far from your eyes, how wide, how far above the middle of the view, and the order of kinds. */
 const PILE_DIST = 0.62, PILE_WIDTH = 0.55, PILE_RISE = 0.05;
-const PILE_ORDER = ['atk', 'echo', 'overload', 'pierce', 'crowbar', 'drain', 'ram', 'counter', 'amp',
-                    'def', 'smoke', 'heal', 'jam', 'gear', 'copy', 'moonlight'];
+const PILE_ORDER = ['atk', 'echo', 'overload', 'pierce', 'crowbar', 'drain', 'ram', 'counter', 'amp', 'heat',
+                    'def', 'guard', 'smoke', 'heal', 'jam', 'gear', 'copy', 'moonlight'];
 
 const AMBER = [255, 190, 90], GREY = [205, 210, 220], GREEN = [150, 240, 170], RED = [255, 110, 90];
 const BLUE = [130, 185, 255], YELLOW = [255, 235, 120];
@@ -76,13 +76,13 @@ const BLUE = [130, 185, 255], YELLOW = [255, 235, 120];
 const COUPON = [214, 168, 52];
 
 /**
- * What a card that has had its say is labelled with. The sixteen kinds come down to a few words — the same
+ * What a card that has had its say is labelled with. The eighteen kinds come down to a few words — the same
  * ones the tags of the forecast displays count in (see fire.* in the dictionaries).
  */
 const FIRE = { atk: 'hit', echo: 'hit', overload: 'hit', ram: 'hit', drain: 'hit', pierce: 'pierce', crowbar: 'pierce',
                def: 'shield', heal: 'heal', smoke: 'heal', gear: 'gear', amp: 'amp', counter: 'counter', jam: 'jam',
-               moonlight: 'talons' };
-const FIRE_INK = { hit: RED, pierce: RED, shield: BLUE, heal: GREEN };
+               moonlight: 'talons', guard: 'guard', heat: 'heat' };
+const FIRE_INK = { hit: RED, pierce: RED, shield: BLUE, guard: BLUE, heal: GREEN, heat: AMBER };
 /** A turn is counted a card every FIRE_STEP seconds; that is also how long a card's word stays over it. */
 const FIRE_STEP = 0.4;
 /** @returns {[string, number[]]} the words and their colour; a card played for nothing (`kind` null) says so */
@@ -578,6 +578,8 @@ export class RoomScene extends Scene {
       size: handSize(foe), turn: 0, draw: stackOf(run.deck), used: [], move: [],
       power: 0,               // overclock gathered in this shift: every strike of yours is that much stronger
       fresh: true,            // no card of yours has been played in this shift yet (see shockOf)
+      guard: 0,               // armour left standing from the turns before: a shield you have not had to put up
+      heat: 0,                // overheating stoked up in this shift: the machine loses that much as every turn begins
     };
     this.#hand    = Array(HAND_SIZE).fill(null);
     this.#program = [];
@@ -776,14 +778,15 @@ export class RoomScene extends Scene {
    * The whole calculation of a turn if `cards` were played against the machine's move: both sides' totals,
    * the exchange and the reserves before and after. The forecast (`all` = false) leaves out a face-down
    * card and is marked `blind`; the real exchange counts it. `signed` is the gold «акт приёмки» at work:
-   * the machine would be left with next to nothing, so it is left with nothing.
+   * the machine would be left with next to nothing, so it is left with nothing. `guard1` is the armour
+   * that will still be standing when the turn is counted.
    */
   #calc(cards, all) {
     const d = this.#duel;
     const theirs = d.move.map(m => m.card).filter(c => all || !c.hidden);
-    const you = tally(cards, this.#run.mods, d.power, this.#shock()), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
+    const you = tally(cards, this.#run.mods, d.power, this.#shock(), d.guard), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
     const left = settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), act = accepted(cards, left);
-    return { you, foe, ex, foe0: d.foeHp, hp0: d.hp, signed: act,
+    return { you, foe, ex, foe0: d.foeHp, hp0: d.hp, signed: act, guard1: guardLeft(you, foe),
              foe1: act ? 0 : left, hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
              blind: !all && d.move.some(m => m.card.hidden) };
   }
@@ -811,8 +814,9 @@ export class RoomScene extends Scene {
     const mine = this.#program.splice(0), played = mine.map(c => c.card), out = this.#calc(played, true);
     this.#frozen = this.#calc(played, false);        // the displays hold this turn's numbers until the next one
     const STEP = FIRE_STEP, n = d.move.length;
-    const read = reading(played, this.#run.mods, d.power, this.#shock()), foeHits = out.foe.atk + out.foe.pierce > 0;
+    const read = reading(played, this.#run.mods, d.power, this.#shock(), d.guard), foeHits = out.foe.atk + out.foe.pierce > 0;
     if (mine.length) d.fresh = false;                // the shift has had its first card: «ударник» has done his bit
+    d.heat += out.you.heat;                          // stoked up from this moment on; it takes its toll when the next turn begins
 
     // your cards have their say first, left to right, each in its own place: nothing leaves the table
     // until the turn is counted
@@ -849,6 +853,7 @@ export class RoomScene extends Scene {
       d.foeHp = out.foe1;
       d.hp    = out.hp1;
       d.power = out.you.power;
+      d.guard = out.guard1;
       if (d.foeHp !== foe0) this.#pop(signed(d.foeHp - foe0), this.#above('tablo_norm_window'), d.foeHp < foe0 ? RED : GREEN);
       if (d.hp !== hp0)     this.#pop(signed(d.hp - hp0), this.#above('tablo_out_window'), d.hp < hp0 ? RED : GREEN);
       if (d.foeHp < foe0) { this.#faceTmp = 'hurt'; this.#faceT = 0.9; }
@@ -894,9 +899,27 @@ export class RoomScene extends Scene {
       this.#tw.after(1.0, () => {
         if (d.foeHp <= 0) return this.#shiftWon();
         if (d.hp <= 0)    return this.#shiftLost();
-        this.#startTurn();
+        this.#overheat(() => this.#startTurn());
       });
     });
+  }
+
+  /**
+   * «Перегрев»: before the machine lays out its next move it loses what has been stoked up — no shield is
+   * up yet, and no rest taken. If that is the last of its reserve, the shift is won there and then.
+   * @param {() => void} then  the turn that begins, if it is still standing
+   */
+  #overheat(then) {
+    const d = this.#duel;
+    if (!d.heat) return then();
+    const foe0 = d.foeHp;
+    d.foeHp = overheated(foe0, d.heat);
+    this.#frozen = null;                                   // the last turn's numbers are no longer what the displays count from
+    this.#pop(t('note.heatTick', foe0 - d.foeHp), this.#above('tablo_norm_window'), AMBER);
+    this.#faceTmp = 'hurt'; this.#faceT = 0.7;
+    this.#fx('hit');
+    this.#tw.add(0.4, k => this.#setDisplay('tablo_norm', Math.round(lerp(foe0, d.foeHp, k))));
+    this.#tw.after(0.7, () => (d.foeHp <= 0 ? this.#shiftWon() : then()));
   }
 
   /**
@@ -1458,7 +1481,7 @@ export class RoomScene extends Scene {
     }
     if (this.#phase !== 'play') return out;
 
-    const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power, this.#shock());
+    const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power, this.#shock(), d.guard);
     for (const c of this.#hand) {
       if (!c || !c.node.visible) continue;
       const at = prog.indexOf(c), tip = cardTip(c.card, m);
@@ -1536,6 +1559,7 @@ export class RoomScene extends Scene {
       if (mirrored(you, foe)) parts.push(t('calc.mirror', mirrored(you, foe)));
       if (you.extra) parts.push(t('calc.combo', you.extra));
       if (ex.healFoe) parts.push(t('calc.heal', ex.healFoe));
+      if (d.heat + you.heat) parts.push(t('calc.heat', d.heat + you.heat));      // not in this number: it comes off as the next turn begins
       over = b.foe0 + ex.healFoe - ex.dmgFoe > d.foeMax;
     } else {
       if (you.dodge) parts.push(t('calc.dodge'));
@@ -1544,6 +1568,7 @@ export class RoomScene extends Scene {
         if (foe.pierce) parts.push(t('calc.pierce', foe.pierce));
       }
       if (you.self) parts.push(t('calc.self', you.self));
+      if (you.guard) parts.push(t('calc.guard', b.guard1));
       if (ex.healYou) parts.push(t('calc.heal', ex.healYou));
       over = b.hp0 + ex.healYou - ex.dmgYou > d.hpMax;
     }
@@ -1848,12 +1873,12 @@ export class RoomScene extends Scene {
       const [x, y] = this.#project(mat4.transformPoint(node.world, [CARD_W * 0.30, 0, -CARD_H / 2]));
       FontRu.plate(renderer, text, x, Math.max(13, y - 9), ...color);
     };
-    const note = (text, p, color) => {              // centred on the point, in as many lines as it takes, never off the screen
+    const note = (text, p, color, dy = 0) => {      // centred on the point, in as many lines as it takes, never off the screen
       if (!text) return;
       const [x, y] = this.#project(p);
       wrap(text, LINE_MAX).forEach((l, i) => {
         const half = Math.ceil(FontRu.measure(l) / 2) + 4;
-        FontRu.plate(renderer, l, Math.max(half, Math.min(W - half, x)), y - 3 + i * 11, ...color);
+        FontRu.plate(renderer, l, Math.max(half, Math.min(W - half, x)), y - 3 + dy + i * 11, ...color);
       });
     };
 
@@ -1864,9 +1889,12 @@ export class RoomScene extends Scene {
     const chin = this.#above('foe_board');          // between its mouth and its numbers
     if (d.move.length) note(d.foe.trait === 'armor' ? t('note.shield', 2) : d.foe.trait === 'regen' ? t('note.heal', 2) : '',
          [chin[0], chin[1] + 0.045, chin[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
+    // what has been stoked up under it, and what the cards on the table add: it will cost it that much before its next move
+    const heat = d.heat + (this.#phase === 'play' ? b.you.heat : 0);
+    if (heat && d.move.length) note(t('note.heat', heat), [chin[0], chin[1] + 0.045, chin[2]], AMBER, d.foe.trait === 'armor' || d.foe.trait === 'regen' ? -11 : 0);
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
-    const shock = this.#shock(), mine = reading(prog.map(c => c.card), mods, d.power, shock), always = mods.filter(id => id !== 'first');
+    const shock = this.#shock(), mine = reading(prog.map(c => c.card), mods, d.power, shock, d.guard), always = mods.filter(id => id !== 'first');
     prog.forEach((c, i) => {
       const worth = mine.worth[i];
       if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, '=0', RED);
@@ -1877,13 +1905,15 @@ export class RoomScene extends Scene {
     });
     for (const c of this.#inHand()) {
       if (!c.held || c.card.t === 'copy') continue;
-      const plus = effective([c.card], always, d.power)[0] - c.card.v;
+      const plus = effective([c.card], always, d.power, 0, d.guard)[0] - c.card.v;     // a ram counts the armour that stands
       if (plus) badge(c.node, signed(plus));
     }
     const back = mirrored(b.you, b.foe);
     const extras = [
       shock && !counting && t('note.shock'),                      // «ударник» is still to come: the first card down gets it
       mods.includes('ground') && t('note.shield', 1), mods.includes('kettle') && t('note.heal', 1),
+      // the armour that stands this turn — and, once the machine's strike is known to eat into it, what will be left
+      b.you.guard && (b.guard1 < b.you.guard ? t('note.guardLeft', b.you.guard, b.guard1) : t('note.guard', b.you.guard)),
       b.you.extra && t('note.combo', b.you.extra), back && t('note.mirror', back),
       b.you.power && t('note.amp', b.you.power), b.you.breach && t('note.breach'), b.you.dodge && t('note.dodge'),
       b.you.self && t('note.self', b.you.self), b.you.talons && t('note.talons', b.you.talons),

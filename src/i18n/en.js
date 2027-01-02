@@ -8,6 +8,7 @@ export const en = {
   'type.atk': 'STRIKE', 'type.def': 'SHIELD', 'type.heal': 'REST', 'type.gear': 'BOOST',
   'type.pierce': 'PIERCE', 'type.counter': 'RECOIL', 'type.drain': 'DRAIN',
   'type.copy': 'CARBON', 'type.ram': 'RAM', 'type.amp': 'OVERCLOCK',
+  'type.guard': 'ARMOUR', 'type.heat': 'OVERHEAT',
   'text.atk': 'DEALS {0} DAMAGE',
   'text.def': 'BLOCKS {0} DAMAGE THIS TURN',
   'text.heal': 'RESTORES {0}',
@@ -21,6 +22,8 @@ export const en = {
   'text.copyNone': 'NOTHING TO ITS LEFT - NO USE',
   'text.ram': '{0} DAMAGE PLUS YOUR SHIELD THIS TURN',
   'text.amp': 'STRIKES AFTER IT +{0} FOR THIS SHIFT',
+  'text.guard': 'BLOCKS {0} DAMAGE, THE REST IS KEPT',
+  'text.heat': 'IT LOSES {0} AS EVERY TURN BEGINS',
   // rare cards, off the books: a deck holds two of them at most
   'type.crowbar': 'CROWBAR', 'type.smoke': 'SMOKE BREAK', 'type.overload': 'OVERLOAD',
   'type.echo': 'ECHO', 'type.jam': 'STATIC', 'type.moonlight': 'SIDE JOB',
@@ -102,10 +105,13 @@ export const en = {
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
   'note.amp': '+{0} CLOCK', 'note.breach': 'NO SHIELD', 'note.dodge': 'IT MISSES', 'note.self': '-{0} YOU',
   'note.talons': '+{0} COUPON', 'note.full': 'RESERVE FULL', 'note.tenure': 'TENURE +1', 'note.accept': 'ACT SIGNED', 'note.eternal': 'EVERLASTING +{0}',
+  'note.guard': 'ARMOUR {0}', 'note.guardLeft': 'ARMOUR {0}, {1} WILL STAY',
+  'note.heat': 'OVERHEAT: -{0} A TURN', 'note.heatTick': 'OVERHEAT -{0}',
   'note.shock': 'SHOCK WORK: 1ST CARD ×2',
   // the word on a card that has had its say: what it added to the turn
   'fire.hit': 'STRIKE {0}', 'fire.pierce': 'PIERCE {0}', 'fire.shield': 'SHIELD {0}', 'fire.heal': 'HEALING +{0}',
   'fire.gear': 'NEXT +{0}', 'fire.amp': 'CLOCK +{0}', 'fire.counter': 'RECOIL {0}', 'fire.jam': 'STATIC -{0}',
+  'fire.guard': 'ARMOUR {0}', 'fire.heat': 'HEAT +{0}',
   'fire.talons': 'COUPONS +{0}', 'fire.idle': 'NO USE', 'fire.miss': 'MISSES',
 
   // the room: lines
@@ -201,6 +207,7 @@ export const en = {
   'calc.foeHit': 'ITS STRIKE {0} - SHIELD {1} = {2}', 'calc.dodge': 'ITS STRIKE WILL MISS',
   'calc.pierce': 'PIERCE {0}', 'calc.counter': 'RECOIL {0}', 'calc.mirror': 'MIRROR {0}', 'calc.combo': 'STREAK {0}',
   'calc.self': 'OVERLOAD {0}', 'calc.heal': 'HEALING +{0}', 'calc.full': 'RESERVE FULL',
+  'calc.guard': 'ARMOUR LEFT: {0}', 'calc.heat': 'THEN OVERHEAT -{0}',
   'calc.none': 'NOTHING WILL CHANGE', 'calc.blind': 'HIDDEN CARD NOT COUNTED',
 
   // the room: things that just stand there

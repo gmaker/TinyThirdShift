@@ -14,7 +14,7 @@
  */
 
 /**
- * Sixteen kinds of card, and you do not meet them all at once.
+ * Eighteen kinds of card, and you do not meet them all at once.
  *
  * Plain — strike, shield, rest: the deck a quarter starts with holds nothing else.
  *
@@ -24,6 +24,10 @@
  *   copy — carbon paper: repeats the card played before it (the one to its left); it has no number of its own
  *   ram  — strikes for its number plus all the shield you put up this turn
  *   amp  — overclock: every strike of yours is that much stronger until the shift ends
+ * Two leave something behind them when the turn is over:
+ *   guard — armour: a shield, and what the machine's strike has not eaten of it stands in the next turn too
+ *   heat  — overheating: from now on the machine loses that much as every turn begins, shield or no shield,
+ *           until the shift ends
  *
  * Rare — off the books, and stronger than a card has any right to be; a deck holds RARE_LIMIT of them at most:
  *   crowbar   — its number past the shield, and the machine's shield does not count at all this turn
@@ -32,7 +36,7 @@
  *   echo      — a strike that goes back on top of the stack, so it is in your hand again next turn
  *   jam       — every card of the machine is that much weaker this turn
  *   moonlight — a job on the side: coupons, and nothing else
- * @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'|'copy'|'ram'|'amp'
+ * @typedef {'atk'|'def'|'heal'|'gear'|'pierce'|'counter'|'drain'|'copy'|'ram'|'amp'|'guard'|'heat'
  *          |'crowbar'|'smoke'|'overload'|'echo'|'jam'|'moonlight'} CardType
  */
 /**
@@ -58,6 +62,8 @@ export const TYPES = {
   copy:      { color: [0.02, 0.36, 0.40], from: 3, blank: true },
   ram:       { color: [0.33, 0.17, 0.05], from: 2 },
   amp:       { color: [0.80, 0.12, 0.45], from: 4 },
+  guard:     { color: [0.16, 0.24, 0.34], from: 1 },
+  heat:      { color: [0.66, 0.34, 0.02], from: 3 },
   crowbar:   { color: [0.55, 0.62, 0.72], rare: true },
   smoke:     { color: [0.85, 0.40, 0.10], rare: true },
   overload:  { color: [0.95, 0.14, 0.05], rare: true },
@@ -78,7 +84,7 @@ const STRIKES = new Set(['atk', 'echo']);
  *   piece  — «сдельная»: a coupon every time it is played
  *   link   — «связка»: the card after it is LINK_BONUS stronger
  * `not` lists the kinds a stamp is not put on: it would do nothing there, or far too much (an overclock
- * that grows with every play). `w` is how often it turns up next to the others. `color` is the mark's own,
+ * that grows with every play, an overheating twice as hot). `w` is how often it turns up next to the others. `color` is the mark's own,
  * a bright one: it is printed on a corner of the card inked black, for every kind of card has a colour
  * already. Names are in src/i18n, the marks in CardArt.js.
  *
@@ -106,12 +112,12 @@ const STRIKES = new Set(['atk', 'echo']);
 const GILT = [1.00, 0.93, 0.68];
 export const STAMPS = {
   rush:    { color: [0.95, 0.16, 0.10], w: 2 },
-  named:   { color: [0.28, 0.55, 1.00], w: 3, not: ['amp'] },
-  tenure:  { color: [0.25, 0.85, 0.32], w: 3, not: ['amp'] },
+  named:   { color: [0.28, 0.55, 1.00], w: 3, not: ['amp', 'heat'] },
+  tenure:  { color: [0.25, 0.85, 0.32], w: 3, not: ['amp', 'heat'] },
   piece:   { color: [1.00, 0.68, 0.10], w: 3 },
-  link:    { color: [0.80, 0.42, 1.00], w: 3, not: ['gear', 'amp'] },
-  twice:   { color: GILT, gold: true, w: 3, not: ['amp'] },
-  eternal: { color: GILT, gold: true, w: 3, not: ['def', 'heal', 'gear', 'amp'] },
+  link:    { color: [0.80, 0.42, 1.00], w: 3, not: ['gear', 'amp', 'heat'] },
+  twice:   { color: GILT, gold: true, w: 3, not: ['amp', 'heat'] },
+  eternal: { color: GILT, gold: true, w: 3, not: ['def', 'guard', 'heal', 'gear', 'amp', 'heat'] },
   plan:    { color: GILT, gold: true, w: 2 },
   accept:  { color: GILT, gold: true, w: 2 },
 };
@@ -174,14 +180,17 @@ const PROGRAMS = [
  * one leaves it with under half the reserve — and every shift after that asks a little more. The climb is
  * in what the machine's cards are worth, not in its reserve: a duel should get sharper, not longer
  * (4 to 8 turns, the commission about 10). Tuned on a model of two players (a first-night one and one who
- * tries every play): they win the shifts of a quarter in about 100/95/87/82/65/53/47/29 % and
- * 100/100/99/97/89/80/72/50 % of the tries, and which doors they open moves that by a couple of points
- * at most. The commission has less reserve than the two shifts before it:
+ * tries every play): they win the shifts of a quarter in about 100/94/87/81/66/57/54/37 % and
+ * 100/100/99/97/91/85/78/57 % of the tries, and which doors they open moves that by a couple of points
+ * at most. The commission has less reserve than the shift before it:
  * it plays three cards a turn, and since the mirror module sends back only half it has to be worn down by hand.
+ * It is also where everything a deck has gathered by the end of a quarter tells, so it is the one that keeps
+ * step with the cards: when armour and overheating came in, a quarter was passed five points more often
+ * (24/55 % became 26/60 %), and four more of reserve for the commission (28 → 32) put that back.
  */
 const TIERS = [
   { hp: 12, lo: 2, hi: 4 }, { hp: 14, lo: 3, hi: 6 }, { hp: 17, lo: 3, hi: 6 }, { hp: 22, lo: 3, hi: 6 },
-  { hp: 27, lo: 3, hi: 7 }, { hp: 31, lo: 3, hi: 8 }, { hp: 35, lo: 4, hi: 8 }, { hp: 28, lo: 5, hi: 9 },
+  { hp: 27, lo: 3, hi: 7 }, { hp: 31, lo: 3, hi: 8 }, { hp: 35, lo: 4, hi: 8 }, { hp: 32, lo: 5, hi: 9 },
 ];
 
 /**
@@ -301,15 +310,19 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * one stamped «именная» is worth NAMED_BONUS more wherever it stands. A gold card «в двух экземплярах» works
  * twice: whatever it comes to, with every bonus it took, counts double (a ram's share of the shield too).
  * The first `shock` cards work once more on top of that (see shockOf) — an overclock card among them too.
+ * An overheating card is like an overclock one: never boosted, worth exactly its number. An armour card is
+ * a shield in every way — boosted as one, and part of what a ram strikes with, as is the armour still
+ * standing from the turns before (`kept`).
  * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
  * boost with no card after it to take it.
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]  overclock gathered in the turns before
  * @param {number} [shock]  how many of the first cards work once more
+ * @param {number} [kept]   armour left standing from the turns before (see guardLeft)
  * @returns {{ kinds: (CardType|null)[], worth: number[], power: number, idle: boolean[] }}
  */
-export function reading(cards, mods = [], power = 0, shock = 0) {
+export function reading(cards, mods = [], power = 0, shock = 0, kept = 0) {
   const has = id => mods.includes(id);
   const kinds = [], base = [];
   const times = cards.map((c, i) => (c.s === 'twice' ? 2 : 1) + (i < shock ? 1 : 0));
@@ -324,7 +337,7 @@ export function reading(cards, mods = [], power = 0, shock = 0) {
   const worth = cards.map((c, i) => {
     const k = kinds[i];
     if (!k) return 0;
-    if (k === 'amp') { power += base[i] * times[i]; return base[i] * times[i]; }
+    if (k === 'amp' || k === 'heat') { if (k === 'amp') power += base[i] * times[i]; return base[i] * times[i]; }
     let v = base[i] + (i === 0 && has('first') ? 2 : 0) + (c.s === 'named' ? NAMED_BONUS : 0);
     if (k === 'gear') { bonus += v * times[i]; waiting.push(i); return v * times[i]; }
     v += bonus;
@@ -335,7 +348,7 @@ export function reading(cards, mods = [], power = 0, shock = 0) {
     if (k === 'heal' && has('thermos')) v += 2;
     return v * times[i];
   });
-  const shield = (has('ground') ? 1 : 0) + worth.reduce((a, v, i) => a + (kinds[i] === 'def' ? v : 0), 0);
+  const shield = (has('ground') ? 1 : 0) + kept + worth.reduce((a, v, i) => a + (kinds[i] === 'def' || kinds[i] === 'guard' ? v : 0), 0);
   kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield * times[i]; });
   for (const i of waiting) idle[i] = true;
   return { kinds, worth, power, idle };
@@ -348,10 +361,11 @@ export function reading(cards, mods = [], power = 0, shock = 0) {
  * @param {string[]} [mods]
  * @param {number} [power]
  * @param {number} [shock]
+ * @param {number} [kept]
  * @returns {number[]}
  */
-export function effective(cards, mods = [], power = 0, shock = 0) {
-  return reading(cards, mods, power, shock).worth;
+export function effective(cards, mods = [], power = 0, shock = 0, kept = 0) {
+  return reading(cards, mods, power, shock, kept).worth;
 }
 
 /**
@@ -359,22 +373,28 @@ export function effective(cards, mods = [], power = 0, shock = 0) {
  * The rare kinds leave their own marks: `breach` (the other side's shield does not count), `dodge` (its
  * strikes miss), `self` (damage you do to yourself), `jam` (each of its cards is that much weaker) and
  * `talons` (coupons earned on the spot — a card stamped «сдельная» earns one as well).
+ * `guard` is the armour standing this turn — what was `kept` and what these cards add; all of it is in `def`
+ * too. `heat` is what these cards add to the machine's overheating.
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]
  * @param {number} [shock]  how many of the first cards work once more (see shockOf)
+ * @param {number} [kept]   armour left standing from the turns before (see guardLeft)
  */
-export function tally(cards, mods = [], power = 0, shock = 0) {
+export function tally(cards, mods = [], power = 0, shock = 0, kept = 0) {
   const has = id => mods.includes(id);
-  const read = reading(cards, mods, power, shock);
-  const r = { atk: 0, pierce: 0, def: has('ground') ? 1 : 0, heal: has('kettle') ? 1 : 0, drain: 0, counter: 0,
-              extra: 0, mirror: has('mirror'), power: read.power, breach: false, dodge: false, self: 0, jam: 0, talons: 0 };
+  const read = reading(cards, mods, power, shock, kept);
+  const r = { atk: 0, pierce: 0, def: (has('ground') ? 1 : 0) + kept, heal: has('kettle') ? 1 : 0, drain: 0, counter: 0,
+              extra: 0, mirror: has('mirror'), power: read.power, breach: false, dodge: false, self: 0, jam: 0, talons: 0,
+              guard: kept, heat: 0 };
   read.kinds.forEach((k, i) => {
     const v = read.worth[i];
     if (k === 'atk' || k === 'ram' || k === 'echo') r.atk += v;
     if (k === 'drain')     { r.atk += v; r.drain += v; }
     if (k === 'pierce')    r.pierce  += v;
     if (k === 'def')       r.def     += v;
+    if (k === 'guard')     { r.def += v; r.guard += v; }
+    if (k === 'heat')      r.heat    += v;
     if (k === 'heal')      r.heal    += v;
     if (k === 'counter')   r.counter += v;
     if (k === 'crowbar')   { r.pierce += v; r.breach = true; }
@@ -431,6 +451,23 @@ export function resolve(you, foe) {
     healYou: you.heal + Math.min(you.drain, through),
   };
 }
+
+/**
+ * «Бронь»: what is left of your armour when the turn is counted, to stand in the next one. The machine's
+ * strike eats the plain shield first — it would be gone anyway — and the armour after it; a strike that
+ * goes past the shield leaves it whole, and so does a turn the machine misses.
+ * @param {ReturnType<typeof tally>} you
+ * @param {ReturnType<typeof tally>} foe
+ */
+export function guardLeft(you, foe) {
+  return Math.min(you.guard, Math.max(0, you.def - (you.dodge ? 0 : foe.atk)));
+}
+
+/**
+ * «Перегрев»: the machine's reserve once a turn has begun — it has lost what was stoked up, whatever its
+ * shield, and a rest it has not taken yet does not help. At nothing, the shift is won before it moves.
+ */
+export function overheated(foeHp, heat) { return Math.max(0, foeHp - heat); }
 
 /**
  * A reserve after one exchange. Damage and healing land together: a rest played in the same turn as a
@@ -557,8 +594,17 @@ export function kindsOpen(stage, perks) {
   });
 }
 
-/** The numbers a new card may carry, by kind; any other kind goes from 5 to 8. */
-const VALUES = { gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2],
+/**
+ * The numbers a new card may carry, by kind; any other kind goes from 5 to 8.
+ *
+ * Armour and overheating are small by nature, like an overclock: what they do goes on after the turn. On
+ * the model (a first-night player and one who tries every play; they passed a quarter in 24 % and 53 % of
+ * the tries when these numbers were taken) one such card in the deck from the first shift gives: an
+ * overheating of 1 — 28/57 %, of 2 — 38/66 % (an overclock of 2: 31/64 %); an armour of 3 — 26/58 %, of 5 —
+ * 32/62 %, of 6 — 35/66 % (a shield of 5: 28/56 %, a rest of 6: 28/62 %). An overheating of 3 would be
+ * 46/72 %: there is none.
+ */
+const VALUES = { gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], guard: [3, 6], heat: [1, 2],
                  crowbar: [3, 5], smoke: [3, 5], overload: [9, 12], echo: [3, 5], jam: [2, 3], moonlight: [2, 3] };
 /** A number from the kind's range; `top` (0..1) cuts the range off from above — early prizes are modest. */
 function valueOf(t, rnd, top = 1) {
@@ -670,10 +716,10 @@ export function sealChoices(deck, rnd = Math.random) {
 }
 
 /** A card's price goes by its number; the kinds whose number is small by nature are priced apart, a rare one costs what it costs, and a stamp — or the gold — is paid for on top. */
-export const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
-                            : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0))
+export const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' || c.t === 'heat' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
+                            : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' || c.t === 'guard' ? 1 : 0))
                             + (isGold(c) ? GOLD_PRICE : c.s ? STAMP_PRICE : 0);
-const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
+const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1, heat: 1 };
 
 /**
  * Three things on the supply manager's shelf: two strong cards and, if any is left, one module. The cards
@@ -729,9 +775,9 @@ export function shopOffers(ownedMods, perks, stage = SHIFTS, deck = [], rnd = Ma
  */
 export function rerollPrice(done, perks) { return Math.max(0, 1 + done - lvl(perks, 'store')); }
 
-/** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams, overclocks and rare cards are small by nature, carbon paper has no number at all: they stay. */
+/** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams, overclocks, overheatings and rare cards are small by nature, carbon paper has no number at all: they stay. */
 export function weakest(deck) {
-  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp' && !TYPES[c.t].blank && !isRare(c) && !isGold(c));
+  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp' && c.t !== 'heat' && !TYPES[c.t].blank && !isRare(c) && !isGold(c));
   return (plain.length ? plain : deck).reduce((a, c) => (c.v < a.v ? c : a));
 }
 

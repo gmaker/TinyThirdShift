@@ -5,7 +5,8 @@
  *
  * The pictures share a few signs, so that a new kind is read from the ones already known: a bolt is damage,
  * a shield is a shield. A breakthrough is the bolt going through the outline of a shield and out of it;
- * a ram is your shield with the bolt on it.
+ * a ram is your shield with the bolt on it; armour is a shield with another one standing behind it — the
+ * one that is left for later. Overheating is a flame: the one thing here that goes on by itself.
  *
  * The last six kinds are the rare ones: they are printed on black stock, where o is gold and g is a
  * lighter grey (see CardMesh.js), so their pictures are drawn light on dark.
@@ -142,6 +143,30 @@ export const CARD_ART = /*json*/{
       "##.##.##.##.",
       "##.##.##.##.",
       "............"],
+    "guard": [
+      "...#########",
+      "...#-------#",
+      ".########--#",
+      "#++++++--#-#",
+      "#++++++--#-#",
+      "#++++++--##.",
+      "#++++++--##.",
+      ".#++++--##..",
+      ".#++++--#...",
+      "..#++--#....",
+      "...####....."],
+    "heat": [
+      ".....#......",
+      "....##......",
+      "....###..#..",
+      "...####.##..",
+      "..#####.###.",
+      "..###y#####.",
+      ".###yy#####.",
+      ".##yyyy####.",
+      ".##ywwyy###.",
+      "..#ywwyy##..",
+      "...######..."],
     "crowbar": [
       ".......####.",
       "......######",

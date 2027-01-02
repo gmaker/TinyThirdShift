@@ -956,6 +956,84 @@ try {
     console.log(`awards: the shock worker's first strike struck for 12 and the second for 6; ${EYE_SHOWN} of ${PRIZES} prize cards lay face up and a finger was asked before it took one; a card of the deck was stamped before the first hand; the first swap at the hatch was free (${AWARDS.length} awards, ${STORE_OFF} off)`);
   }
 
+  // ── 7d. the two kinds that leave something behind: overheating and armour ──
+  {
+    const SEG = { abcdef: 0, bc: 1, abdeg: 2, abcdg: 3, bcfg: 4, acdfg: 5, acdefg: 6, abc: 7, abcdefg: 8, abcdfg: 9 };
+    /** The number a display shows, read off its segments. */
+    const shown = (g, name) => Number([0, 1, 2].map(i => SEG[[...'abcdefg'].filter(seg => g.s3.node(`${name}_${i}_${seg}`).override !== g.s3.materials.seg_off).join('')] ?? '').join(''));
+    const card = (g, kind) => { for (const node of g.held()) { g.hover(g.onCard(node)); g.step(0.1); if (g.tip()?.title === ru['type.' + kind]) { g.away(); g.step(0.2); return node; } } g.away(); g.step(0.2); return null; };
+    const num = (key, text) => { const m = text?.match(new RegExp(ru[key].replace(/[.*+?()]/g, '\\$&').replace(/\{\d\}/g, '(\\d+)'))); return m ? m.slice(1).map(Number) : null; };
+    /** Play what is on the table and wait for the next turn to begin (or for the shift to be over). */
+    const run = g => { g.click(g.at('btn_start'), 0.2); const words = new Set(); for (let k = 0; k < 36; k++) { g.step(0.25); for (const x of g.texts()) words.add(x); } return words; };
+
+    // «перегрев»: said on the card, shown under the machine as soon as the card is down, and it costs the machine that
+    // much as every next turn begins — whatever else happens
+    {
+      const g = open({ foeHp: 30, hp: 99, deck: 'heat2,def4' });
+      g.step(3);
+      const heat = card(g, 'heat');
+      g.hover(g.onCard(heat)); g.step(0.2);
+      ok(g.tip()?.text === ru['text.heat'].replace('{0}', 2) && g.tip().num === 2, `the tag of an overheating card: "${g.hint()}"`);
+      g.away(); g.step(0.2);
+      ok(!g.texts().some(x => num('note.heat', x)), 'a cold machine is marked as an overheating one');
+      g.click(g.onCard(heat));
+      ok(g.texts().includes(ru['note.heat'].replace('{0}', 2)), `an overheating card is down, and nothing under the machine says so (${g.texts().filter(x => /[А-Я]/.test(x)).slice(0, 8)})`);
+      g.hover(g.at('tablo_dnorm_window')); g.step(0.2);
+      ok(g.tip()?.text.includes(ru['calc.heat'].replace('{0}', 2)) && Number(g.tip().num) === 0, `the forecast for the machine with an overheating card down: "${g.hint()}"`);
+      g.away();
+      const words = run(g);
+      ok(words.has(ru['fire.heat'].replace('{0}', 2)), 'an overheating card had its say without a word');
+      ok(words.has(ru['note.heatTick'].replace('{0}', 2)), 'the machine lost its reserve to the heat without a word');
+      ok(shown(g, 'tablo_norm') === 28, `a machine of 30, overheated by 2, begins the next turn with ${shown(g, 'tablo_norm')}`);
+      ok(g.texts().includes(ru['note.heat'].replace('{0}', 2)), 'the overheating is not marked on the turn after the card');
+      const second = card(g, 'heat');                     // one more of them: they add up
+      g.click(g.onCard(second));
+      ok(g.texts().includes(ru['note.heat'].replace('{0}', 4)), 'a second overheating card on the table does not add to the first');
+      run(g);
+      ok(shown(g, 'tablo_norm') === 24, `overheated by 2 and by 2 more, a machine of 28 begins the next turn with ${shown(g, 'tablo_norm')}`);
+      // the last of its reserve: the shift is won before it moves
+      const k = open({ foeHp: 2, hp: 99, deck: 'heat2,def4' });
+      k.step(3);
+      k.click(k.onCard(card(k, 'heat')));
+      k.click(k.at('btn_start'), 0.2);
+      ok(k.until(() => k.prizes().length === PRIZES, 14), 'a machine that overheated to nothing did not lose the shift');
+      ok(!k.s3.nodesWith('foe_').some(n => /^foe_\d+$/.test(n.name) && n.visible), 'a machine that overheated to nothing laid out one more move');
+    }
+
+    // «бронь»: a shield, and what the machine has not eaten of it stands in the next turn: it is marked over the reader,
+    // it stops a strike with no shield played, and a ram strikes with it
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'guard9,ram2' });
+      g.step(3);
+      const guard = card(g, 'guard');
+      g.hover(g.onCard(guard)); g.step(0.2);
+      ok(g.tip()?.text === ru['text.guard'].replace('{0}', 9) && g.tip().num === 9, `the tag of an armour card: "${g.hint()}"`);
+      g.away(); g.step(0.2);
+      g.click(g.onCard(guard));
+      g.hover(g.at('tablo_dout_window')); g.step(0.2);
+      const left = num('calc.guard', g.tip()?.text)?.[0], hit = num('calc.foeHit', g.tip()?.text);
+      ok(left >= 1 && left <= 9 && left === 9 - (hit?.[0] ?? 0) && (!hit || hit[1] === 9), `armour of 9 down: the forecast says "${g.hint()}"`);
+      g.away(); g.step(0.2);
+      const mark = g.texts().map(x => num('note.guardLeft', x) ?? num('note.guard', x)).find(Boolean);
+      ok(mark?.[0] === 9 && (mark[1] ?? 9) === left, `armour of 9 down, ${left} of it to stay: the mark over the reader says ${mark}`);
+      const words = run(g);
+      ok(words.has(ru['fire.guard'].replace('{0}', 9)), 'an armour card had its say without a word');
+      const kept = g.texts().map(x => num('note.guardLeft', x) ?? num('note.guard', x)).find(Boolean);
+      ok(kept?.[0] === left, `${left} of the armour should stand in the next turn, the mark says ${kept}`);
+      g.hover(g.at('tablo_dout_window')); g.step(0.2);
+      const next = num('calc.foeHit', g.tip()?.text);
+      ok(!next || next[1] === left, `the armour that stands is not the shield the machine's strike meets: "${g.hint()}"`);
+      g.away(); g.step(0.2);
+      const ram = card(g, 'ram');
+      g.click(g.onCard(ram));
+      ok(g.texts().includes('+' + left), `a ram of 2 with ${left} of armour standing does not show its +${left} (${g.texts().filter(x => /^[+=]/.test(x))})`);
+      g.hover(g.at('tablo_dnorm_window')); g.step(0.2);
+      ok(num('calc.hit', g.tip()?.text)?.[0] === 2 + left || g.tip()?.text.includes(ru['calc.breach'].split('{')[0]), `a ram of 2 with ${left} of armour: "${g.hint()}"`);
+      g.away();
+      console.log(`new kinds: a machine of 30 overheated by 2 began its turns with 28 and, a card later, 24 — and one of 2 never made its move; ${left} of an armour of 9 stood in the next turn and a ram struck with it`);
+    }
+  }
+
   // ── 8. the order, a finger, and what the tags explain ───────────────────
   {
     // a first night opens with the order, and nothing moves on until it is put down

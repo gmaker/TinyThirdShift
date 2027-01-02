@@ -184,6 +184,55 @@ const FRAMES = {
     h.step(3);
     h.shot('store');
   },
+  /**
+   * The two kinds that leave something behind. Among the others, in the hand and spread out, plain and with
+   * marks on them; an overheating card read, down (the mark under the machine), taking its toll as the next
+   * turn begins, and still marked in that turn; an armour card read, down, and what is left of it a turn later.
+   */
+  newkinds() {
+    let g = open(RoomScene, { deck: 'heat2,guard5,def5,ram3,atk5,amp2,heal5' });
+    g.step(3.5);
+    g.shot('newkinds');
+    g.tap(g.at('deck'), 1.2);
+    g.shot('newkinds_deck');
+    g = open(RoomScene, { deck: 'guard5.tenure,heat2.rush,guard6.twice,heat1.accept,guard4.named,heat2.plan' });
+    g.step(3.5);
+    g.tap(g.at('deck'), 1.2);
+    g.shot('newkinds_marks');
+
+    const h = open(RoomScene, { deck: 'heat2,heat2,heat2', foeHp: 30 });
+    h.step(3.5);
+    h.press(h.onCard(h.held()[2], 7.5, 4), 0.6);
+    h.shot('heat_tip');
+    h.away(); h.step(0.4);
+    h.tap(h.onCard(h.held()[0], 7.5, 4)); h.tap(h.onCard(h.held()[0], 7.5, 4));
+    h.away(); h.step(0.3);
+    h.shot('heat');
+    h.tap(h.at('btn_start'), 0.2);
+    h.away();
+    h.step(3.75);
+    h.shot('heat_tick');
+    h.step(2.5);
+    h.shot('heat_next');
+    h.press(h.at('tablo_dnorm_window'), 0.6);
+    h.shot('heat_calc');
+
+    const a = open(RoomScene, { deck: 'guard6,guard6,guard6', hp: 30 });
+    a.step(3.5);
+    a.press(a.onCard(a.held()[2], 7.5, 4), 0.6);
+    a.shot('guard_tip');
+    a.away(); a.step(0.4);
+    a.tap(a.onCard(a.held()[0], 7.5, 4)); a.tap(a.onCard(a.held()[0], 7.5, 4));
+    a.tap(a.onCard(a.held()[0], 7.5, 4)); a.tap(a.onCard(a.held()[0], 7.5, 4));
+    a.away(); a.step(0.3);
+    a.shot('guard');
+    a.tap(a.at('btn_start'), 0.2);
+    a.away();
+    a.step(6);
+    a.shot('guard_next');
+    a.press(a.at('tablo_dout_window'), 0.6);
+    a.shot('guard_calc');
+  },
   /** The table as a turn begins. */
   table() {
     const g = open(RoomScene);

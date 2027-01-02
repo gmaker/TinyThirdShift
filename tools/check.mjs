@@ -26,6 +26,7 @@ import {
   isGold, goldCount, GOLD_LIMIT, GOLD_PRICE, ACCEPT_AT, ETERNAL_GROWTH, gildable, gilded, stamped, comesBack, accepted, stillPlayed,
   shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
   AWARDS, AWARD_SLOTS, EYE_SHOWN, SEAL_CHOICES, STORE_OFF, SHOCK_CARDS, awardBonus, carried, shockOf, prizeShown, sealChoices, rerollPrice, cardPrice, perkPrice,
+  guardLeft, overheated,
 } from '../src/game/Rules.js';
 import { LOOKS, lookOf } from '../src/game/Looks.js';
 import { ICON, cardGeom, handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
@@ -349,6 +350,39 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   same(tally([c('gear', 3), c('amp', 2), c('atk', 3)]).power, 2, 'a boost does not make an overclock bigger');
   same(tally([c('atk', 3), c('copy', 0), c('copy', 0)], ['combo']).extra, 5, 'carbon papers keep a streak of one kind going');
 
+  // the two kinds that leave something behind them: armour stands until it is eaten, overheating goes on by itself
+  {
+    const strike = n => tally([c('atk', n)]), kept = (n, cards = [], mods = []) => tally(cards, mods, 0, 0, n);
+    same([tally([c('guard', 4)]).def, tally([c('guard', 4)]).guard], [4, 4], 'armour is a shield');
+    same(tally([c('gear', 2), c('guard', 4)]).guard, 6, 'a boost makes armour thicker, as it does a shield');
+    same(guardLeft(tally([c('guard', 5)]), strike(3)), 2, 'a strike of 3 leaves 2 of an armour of 5');
+    same(guardLeft(tally([c('guard', 5)]), strike(9)), 0, 'a strike that goes through leaves no armour');
+    same(guardLeft(tally([c('guard', 5), c('def', 4)]), strike(6)), 3, 'the plain shield is eaten first, the armour after it');
+    same(guardLeft(tally([c('guard', 5), c('def', 4)]), strike(3)), 5, 'no more armour is left than there was');
+    same(guardLeft(tally([c('def', 6)]), strike(2)), 0, 'a plain shield leaves nothing behind');
+    same(guardLeft(tally([c('guard', 5)]), tally([c('pierce', 7)])), 5, 'a strike past the shield leaves the armour whole');
+    same(guardLeft(tally([c('guard', 5), c('smoke', 3)]), strike(9)), 5, 'a strike that misses leaves the armour whole');
+    same(guardLeft(kept(4, [], ['ground']), strike(3)), 2, 'armour kept from the turn before is eaten like any other, after the ground wire');
+    same(kept(4, [c('atk', 3)]).def, 4, 'armour kept from the turn before is a shield this turn');
+    same(resolve(kept(4), strike(6)).dmgYou, 2, 'armour kept from the turn before stops a strike');
+    same(kept(4, [c('ram', 2)]).atk, 6, 'a ram strikes with the armour that stands');
+    same(kept(4, [c('guard', 3), c('ram', 2)]).atk, 9, 'a ram strikes with the armour kept and the armour put up');
+    same(effective([c('ram', 2)], [], 0, 0, 4), [6], 'a ram in the hand is worth the armour that stands');
+    same(mirrored(kept(6, [], ['mirror']), strike(4)), 2, 'the mirror sends back half of what armour has stopped');
+    same([tally([c('heat', 2)]).heat, tally([c('heat', 2)]).atk, tally([c('heat', 2)]).pierce], [2, 0, 0], 'an overheating card does no damage in its own turn');
+    same(tally([c('gear', 3), c('heat', 2), c('atk', 3)]), { ...tally([]), atk: 6, heat: 2 }, 'a boost goes past an overheating card to the strike after it, and makes it no hotter');
+    same(tally([c('heat', 1), c('copy', 0)]).heat, 2, 'carbon paper after an overheating card heats as much again');
+    same(tally([c('heat', 2), c('atk', 3)], [], 0, 1).heat, 4, 'an overheating card first in the shift, with the shock worker');
+    same(tally([c('amp', 2), c('heat', 2)], ['boost', 'first']).heat, 2, 'neither the overclock nor a module makes it hotter');
+    same([overheated(5, 2), overheated(2, 2), overheated(1, 3)], [3, 0, 0], 'a machine that overheats loses that much, and no more than it has');
+    ok(['named', 'tenure', 'link', 'twice', 'eternal'].every(s => !stampable('heat', s)) && stampable('heat', 'rush') && stampable('heat', 'piece'),
+       'an overheating card takes a stamp that would make it hotter for nothing');
+    ok(['named', 'tenure', 'link', 'twice', 'rush'].every(s => stampable('guard', s)) && !stampable('guard', 'eternal'), 'armour takes the stamps a shield takes, and no others');
+    ok(weakest([c('heat', 1), c('atk', 4), c('guard', 3)]).t === 'guard', 'a bot would write off an overheating card for its small number');
+    ok(cardPrice(c('guard', 5)) > cardPrice(c('def', 5)) && cardPrice(c('heat', 2)) === cardPrice(c('amp', 2)), 'armour costs no more than a shield, or an overheating card is not priced as an overclock one');
+    ok(TYPES.guard.from < TYPES.ram.from && TYPES.heat.from > TYPES.guard.from, 'armour should be there before the ram that strikes with it, and overheating after it');
+  }
+
   // the rare kinds
   const rares = kinds.filter(k => TYPES[k].rare), all = { counter: 1, drain: 1 };
   const plain = { trait: null }, turn = (mine, theirs, foe = plain, mods = []) => { const you = tally(mine, mods); return resolve(you, foeTally(theirs, foe, you.jam)); };
@@ -455,7 +489,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     }
     console.log(`quarter: best turn of the starting deck ${hit}; reserves ${makeEnemies(1).map(f => f.hp).join(' ')}`);
   }
-  const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], crowbar: [3, 5],
+  const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], guard: [3, 6], heat: [1, 2], crowbar: [3, 5],
                         smoke: [3, 5], overload: [9, 12], echo: [3, 5], jam: [2, 3], moonlight: [2, 3] })[k] ?? [5, 8]);
   const seen = new Set(start.map(x => x.t)), first = {}, rareAt = {}, stampAt = {}, stampSeen = new Set(), goldAt = {}, goldShop = {};
   const gilt = [...start, { t: 'atk', v: 5, s: 'twice' }];
