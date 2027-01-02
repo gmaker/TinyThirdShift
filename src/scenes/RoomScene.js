@@ -15,7 +15,7 @@ import { LOOKS, lookOf } from '../game/Looks.js';
 import { t }           from '../i18n/I18n.js';
 import {
   HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE, TABLE, STAMPS, STAMP_PRICE, stampBonus, stampable, stamped, mayPlay, stackOf, served,
-  isGold, gildable, gilded, cardPrice, stillPlayed, comesBack, accepted,
+  isGold, gildable, gilded, cardPrice, stillPlayed, comesBack, accepted, AWARDS, carried, shockOf, prizeShown, sealChoices,
   doorChoices, programOf, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, mirrored, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
@@ -210,11 +210,14 @@ export class RoomScene extends Scene {
   #stance = 'idle'; #at = { z: 0, lean: 0, y: 0 };
 
   /** @type {import('../game/Save.js').SaveData} */ #save;
+  #perks = {};              // what you carry in from the personnel office: the perks, and the awards taken along
+  #sealDue = false;         // «личный штамп» is still to be put on a card: before the first hand of the quarter
+  #sealing = false;         // the cards laid out are the ones to stamp, not a prize
   #run;                     // { quarter, enemies, shift, reprimands, talons, mods: string[], deck: Card[], wins, results: ('won'|'lost')[] }
   #duel;                    // { foe, foeHp, foeMax, hp, hpMax, discards, size, turn, draw: Card[], used: Card[], move: {card, node}[] }
   #hand = [];               // { card, slot, node, held, token } | null per slot; `held` is false while it waits in the stack
   #program = [];
-  #prize = [];              // the cards a beaten program has dropped on its tray: { card, node, i, of, lift } — face down
+  #prize = [];              // the cards a beaten program has dropped on its tray: { card, node, i, of, lift, open, at } — face down, but the `open` ones
                             // while you choose, then the two you did not pick, face up
   #opened = null;           // the one you picked: held up until you have read it
   #offers = [];             // what stands on the shelves behind the shutter, each with its cell and node
@@ -329,6 +332,8 @@ export class RoomScene extends Scene {
 
     this.#save = Save.load();
     if (this.#ctx.debug.seniority) this.#save.seniority = this.#ctx.debug.seniority;
+    const own = this.#ctx.debug.awards ? this.#ctx.debug.awards.split(',').filter(id => AWARDS.some(a => a.id === id)) : null;
+    this.#perks = own ? carried(this.#save.perks, own, own) : carried(this.#save.perks, this.#save.awards, this.#save.worn);
     this.#ctx.pointer.consumeClick();
     this.#newRun();
     this.#startShift();
@@ -458,7 +463,7 @@ export class RoomScene extends Scene {
         Tip.label(renderer, text, x, y + 1, { color: COUPON, faded: o.price > purse });
       }
       // …beside the key that swaps the goods, what the next swap costs…
-      const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t), swap = rerollPrice(this.#rerolls);
+      const [kx, ky] = this.#project(this.#s3.node('hatch_reroll').t), swap = rerollPrice(this.#rerolls, this.#perks);
       Tip.label(renderer, String(swap), kx + 21, ky - 27, { color: COUPON, faded: swap > purse });
       // …and on the counter, right under the goods, the coupons you have to pay with
       const counter = this.#s3.node('hatch_shelf').world, [cx, cy] = this.#project([counter[12], counter[13], counter[14]]);
@@ -473,7 +478,7 @@ export class RoomScene extends Scene {
     const ptr = this.#ctx.pointer;
     if (this.#phase === 'taken') {                // the card you picked: what it is on a slip beside it
       const e = this.#opened, have = this.#run.deck.filter(c => c.t === e.card.t).length;
-      Tip.slip(renderer, cardTip(e.card, this.#s3.materials, have ? t('foot.have', have) : t('foot.new')), PRIZE_SLIP);
+      Tip.slip(renderer, cardTip(e.card, this.#s3.materials, this.#sealing ? t('foot.seal') : have ? t('foot.have', have) : t('foot.new')), PRIZE_SLIP);
     }
     // the lines under the bar: what has just been said — or, while nothing is, who you are up against
     const said = (text, ink) => wrap(text, LINE_MAX).forEach((l, i) => FontRu.plate(renderer, l, W / 2, 15 + i * 11, ...ink));
@@ -518,7 +523,7 @@ export class RoomScene extends Scene {
 
   /** The order on the clipboard, typed out: the aim of the quarter, how a turn goes, what a reprimand costs. */
   #orderSheet() {
-    const run = this.#run, limit = reprimandLimit(this.#save.perks);
+    const run = this.#run, limit = reprimandLimit(this.#perks);
     const lines = t('order.text', SHIFTS, limit, t(this.#ctx.pointer.touch ? 'order.touch' : 'order.mouse')).split('|');
     if (run.reprimands) lines.push('', t('order.now', run.reprimands, limit));
     return { title: t('order.title'), sub: t('order.sub'), lines, sign: t('order.sign'), foot: t('order.foot') };
@@ -544,7 +549,7 @@ export class RoomScene extends Scene {
 
   /** A fresh quarter: what you carry in comes from the personnel office, everything else starts over. */
   #newRun() {
-    const s = this.#save, dbg = this.#ctx.debug, first = Math.min(SHIFTS, dbg.shift || 1) - 1;
+    const s = this.#save, perks = this.#perks, dbg = this.#ctx.debug, first = Math.min(SHIFTS, dbg.shift || 1) - 1;
     // the programs of the quarter, shift by shift: the one you start with, the commission at the end, and
     // in between whatever is behind the doors you pick (null until you have)
     const enemies = Array(SHIFTS).fill(null), doors = doorChoices(first, [], s.quarter);
@@ -552,7 +557,7 @@ export class RoomScene extends Scene {
     enemies[first] = (dbg.prog && programOf(dbg.prog, first, s.quarter)) || doors[Math.floor(Math.random() * doors.length)];
     this.#run = {
       quarter: s.quarter, enemies, shift: first,
-      reprimands: 0, wins: 0, talons: startTalons(s.perks), mods: startMods(s.perks), deck: starterDeck(s.perks),
+      reprimands: 0, wins: 0, talons: startTalons(perks), mods: startMods(perks), deck: starterDeck(perks),
       results: [],
     };
     if (dbg.trait) for (const e of enemies) if (e) e.trait = dbg.trait;
@@ -560,17 +565,19 @@ export class RoomScene extends Scene {
     const forced = [...(dbg.deck ?? '').matchAll(/([a-z]+)(\d+)(?:\.([a-z]+))?/g)].filter(m => m[1] in TYPES)
       .map(m => ({ t: m[1], v: TYPES[m[1]].blank ? 0 : Number(m[2]), ...(m[3] in STAMPS && stampable(m[1], m[3]) ? { s: m[3] } : {}) }));
     if (forced.length) this.#run.deck = [...forced, ...forced.map(c => ({ ...c }))];     // twice over, so the pile does not run dry
+    this.#sealDue = !!perks.seal && !(dbg.shop || dbg.prize || dbg.hall);
     this.#syncMods();
     this.#syncReprimands();
   }
 
   #startShift() {
-    const run = this.#run, dbg = this.#ctx.debug, perks = this.#save.perks, foe = run.enemies[run.shift];
+    const run = this.#run, dbg = this.#ctx.debug, perks = this.#perks, foe = run.enemies[run.shift];
     const foeMax = dbg.foeHp || foe.hp, hpMax = dbg.hp || maxHp(run.mods, perks);
     this.#duel = {
       foe, foeMax, foeHp: foeMax, hpMax, hp: hpMax, discards: discardsPerShift(run.mods, perks),
       size: handSize(foe), turn: 0, draw: stackOf(run.deck), used: [], move: [],
       power: 0,               // overclock gathered in this shift: every strike of yours is that much stronger
+      fresh: true,            // no card of yours has been played in this shift yet (see shockOf)
     };
     this.#hand    = Array(HAND_SIZE).fill(null);
     this.#program = [];
@@ -581,9 +588,21 @@ export class RoomScene extends Scene {
     this.#syncMods();
     this.#setDisplay('tablo_norm', foeMax);
     this.#setDisplay('tablo_out', hpMax);
+    if (this.#sealDue) return this.#dealSeal();     // first the stamp, then the first hand
+    this.#beginShift();
+  }
+
+  /** The machine says who it is tonight, and the first turn begins. */
+  #beginShift() {
+    const foe = this.#duel.foe;
     // said from the queue, not at once: while the order is being read the queue stands still
     this.#tw.after(0.01, () => this.#say(t('say.shiftStart', t('prog.' + foe.id), t('trait.' + (foe.trait ?? 'none'))), 4, 'evm'));
     this.#startTurn();
+  }
+
+  /** «Ударник»: how many of the cards on the table work once more this turn. */
+  #shock() {
+    return shockOf(this.#perks, this.#duel.fresh);
   }
 
   /** The machine lays out what it is about to do, then you draw up to a full hand. */
@@ -762,7 +781,7 @@ export class RoomScene extends Scene {
   #calc(cards, all) {
     const d = this.#duel;
     const theirs = d.move.map(m => m.card).filter(c => all || !c.hidden);
-    const you = tally(cards, this.#run.mods, d.power), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
+    const you = tally(cards, this.#run.mods, d.power, this.#shock()), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
     const left = settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), act = accepted(cards, left);
     return { you, foe, ex, foe0: d.foeHp, hp0: d.hp, signed: act,
              foe1: act ? 0 : left, hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
@@ -792,7 +811,8 @@ export class RoomScene extends Scene {
     const mine = this.#program.splice(0), played = mine.map(c => c.card), out = this.#calc(played, true);
     this.#frozen = this.#calc(played, false);        // the displays hold this turn's numbers until the next one
     const STEP = FIRE_STEP, n = d.move.length;
-    const read = reading(played, this.#run.mods, d.power), foeHits = out.foe.atk + out.foe.pierce > 0;
+    const read = reading(played, this.#run.mods, d.power, this.#shock()), foeHits = out.foe.atk + out.foe.pierce > 0;
+    if (mine.length) d.fresh = false;                // the shift has had its first card: «ударник» has done his bit
 
     // your cards have their say first, left to right, each in its own place: nothing leaves the table
     // until the turn is counted
@@ -939,7 +959,7 @@ export class RoomScene extends Scene {
   }
 
   #shiftLost() {
-    const run = this.#run, limit = reprimandLimit(this.#save.perks);
+    const run = this.#run, limit = reprimandLimit(this.#perks);
     run.reprimands++;
     run.results[run.shift] = 'lost';
     this.#syncRoute();
@@ -1015,22 +1035,53 @@ export class RoomScene extends Scene {
    * A beaten program drops three cards out of its memory onto the tray, face down. You pick one, blind: it
    * goes into your deck whatever it turns out to be. The other two are turned over too, so that you see
    * what you did not get, and go back into the slot they fell out of.
+   * With «глаз-алмаз» some of them fall face up (see prizeShown): those you pick knowing what they are.
    */
   #dealPrize() {
     const s3 = this.#s3, run = this.#run, S = [FOE_SCALE, FOE_SCALE, FOE_SCALE];
     const dbg = this.#ctx.debug;
-    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks).map(c => (dbg.gold ? gilded(c) : dbg.stamps ? stamped(c, 1) : c));
+    const cards = prizeCards(run.shift + 1, run.deck, this.#perks).map(c => (dbg.gold ? gilded(c) : dbg.stamps ? stamped(c, 1) : c));
+    const shown = prizeShown(cards, this.#perks);
     this.#phase   = 'busy';
     this.#opened  = null;
+    this.#sealing = false;
     this.#compute = 0.7;                                   // the dead box shudders as they come out
     this.#prize   = cards.map((card, i) => {
-      const node = s3.add(`prize_${this.#seq++}`, cardGeom({ ...card, hidden: true }, s3.materials), { t: this.#mouthPos(), r: this.#foePose.r, s: S });
+      const open = shown.includes(i);
+      const node = s3.add(`prize_${this.#seq++}`, open ? cardGeom(card, s3.materials, { emit: HAND_GLOW }) : cardGeom({ ...card, hidden: true }, s3.materials),
+                          { t: this.#mouthPos(), r: this.#foePose.r, s: S });
+      if (open) node.tint = [1, 1, 1, 0];                  // on the tray it is lit by the room alone
       node.visible = false;
       this.#tw.after(i * 0.16, () => { node.t = this.#mouthPos(); node.visible = true; this.#fx('deal'); });
       this.#tw.move(node, this.#foeAt(i, cards.length, 0, 0), this.#foePose.r, 0.3, { delay: i * 0.16, ease: easeOut });
-      return { card, node, i, of: cards.length, lift: 0 };
+      return { card, node, i, of: cards.length, lift: 0, open, at: lift => this.#foeAt(i, cards.length, 0, lift) };
     });
-    this.#tw.after(0.9, () => { this.#phase = 'prize'; this.#say(t('say.prize'), 1e9); });
+    this.#tw.after(0.9, () => { this.#phase = 'prize'; this.#say(shown.length ? t('say.prizeEye', shown.length) : t('say.prize'), 1e9); });
+  }
+
+  /**
+   * «Личный штамп»: before the first hand of the quarter three cards of your deck come off the stack onto
+   * the places of the table, face up, each with a stamp it could carry. The one you pick keeps the stamp
+   * for the quarter; the other two go back into the stack as they were. It goes the way a prize does —
+   * pick, read, file — only these cards are yours already.
+   */
+  #dealSeal() {
+    const s3 = this.#s3, S = [PLAY_SCALE, PLAY_SCALE, PLAY_SCALE], choices = sealChoices(this.#run.deck);
+    this.#sealDue = false;
+    if (!choices.length) return this.#beginShift();
+    this.#phase   = 'busy';
+    this.#opened  = null;
+    this.#sealing = true;
+    this.#prize   = choices.map(({ card: from, stamp }, i) => {
+      const card = { ...from, s: stamp }, slot = this.#slotPose[i];
+      const node = s3.add(`prize_${this.#seq++}`, cardGeom(card, s3.materials, { emit: HAND_GLOW }), { t: [...this.#deckPose.t], r: this.#deckPose.r, s: S });
+      node.tint = [1, 1, 1, 0];
+      node.visible = false;
+      this.#tw.after(i * 0.16, () => { node.visible = true; this.#fx('deal'); });
+      this.#tw.move(node, slot.t, slot.r, 0.3, { delay: i * 0.16, ease: easeOut });
+      return { card, from, node, i, of: choices.length, lift: 0, open: true, at: lift => [slot.t[0], slot.t[1] + lift, slot.t[2]] };
+    });
+    this.#tw.after(0.9, () => { this.#phase = 'prize'; this.#say(t('say.seal'), 1e9); });
   }
 
   /** The face-down card under the pointer comes up off the tray; the others lie where they fell. */
@@ -1039,16 +1090,18 @@ export class RoomScene extends Scene {
     const k = 1 - Math.exp(-dt * 14);
     for (const e of this.#prize) {
       e.lift = lerp(e.lift, this.#hover?.prize === e ? PRIZE_LIFT : 0, k);
-      e.node.t = this.#foeAt(e.i, e.of, 0, e.lift);
+      e.node.t = e.at(e.lift);
     }
   }
 
   /**
    * Turn a prize card over where it lies: up on its edge with its back to you, down again face up.
    * `emit` and `shade` are for the face: how much it shines by itself once lifted, and how dark it lies there.
+   * A card that lies face up already only takes its shade.
    */
   #turnOver(e, delay, emit, shade, done) {
     const s3 = this.#s3, n = e.of, base = this.#foePose.r;
+    if (e.open) return this.#tw.after(delay, () => { e.node.tint = [shade, shade, shade, 0]; done?.(); });
     const hop = CARD_W / 2 * FOE_SCALE + 0.01;             // on its edge the card must clear the tray
     const at = (angle, rest) => {
       e.node.r = quat.multiply(base, quat.fromAxisAngle([0, 0, 1], angle));
@@ -1089,7 +1142,7 @@ export class RoomScene extends Scene {
     rest.forEach((o, i) => this.#turnOver(o, 0.4 + i * 0.2, 0, MISSED_SHADE));
     this.#tw.after(0.4 + rest.length * 0.2 + 0.35, () => {
       this.#phase = 'taken';
-      this.#say(t(gold ? 'say.prizeGold' : rare ? 'say.prizeRare' : e.card.s ? 'say.prizeStamp' : 'say.prizeOpen', cardName(e.card)), 1e9);
+      this.#say(t(this.#sealing ? 'say.sealOpen' : gold ? 'say.prizeGold' : rare ? 'say.prizeRare' : e.card.s ? 'say.prizeStamp' : 'say.prizeOpen', cardName(e.card)), 1e9);
     });
   }
 
@@ -1098,13 +1151,17 @@ export class RoomScene extends Scene {
     return [{ ...PRIZE_STUB, text: t('prize.take'), color: STUB_YES, act: () => this.#keepPrize() }];
   }
 
-  /** Yours goes into your stack, the two you did not pick go back into the slot they fell out of. Then the hatch opens. */
+  /**
+   * Yours goes into your stack, the two you did not pick go back into the slot they fell out of. Then the hatch opens.
+   * With «личный штамп» all three go back into the stack — one of them stamped — and the shift begins.
+   */
   #keepPrize() {
     const s3 = this.#s3, e = this.#opened, n = e.node, from = { t: [...n.t], r: [...n.r], s: n.s[0] };
-    const to = { ...this.#deckPose, s: DECK_SCALE };
+    const to = { ...this.#deckPose, s: DECK_SCALE }, sealing = this.#sealing;
     this.#phase  = 'busy';
     this.#opened = null;
-    this.#run.deck.push(e.card);
+    if (sealing) e.from.s = e.card.s;
+    else this.#run.deck.push(e.card);
     this.#fx('buy');
     this.#say(t('say.prizeTaken', cardName(e.card)), 2);
     this.#tw.add(0.3, k => {
@@ -1114,9 +1171,14 @@ export class RoomScene extends Scene {
       n.s = [s, s, s];
       n.tint = [1, 1, 1, 1 - k];
     }, { done: () => s3.remove(n) });
-    this.#prize.splice(0).forEach((o, i) => this.#tw.move(o.node, this.#mouthPos(), this.#foePose.r, 0.25,
+    this.#prize.splice(0).forEach((o, i) => this.#tw.move(o.node, sealing ? this.#deckPose.t : this.#mouthPos(), sealing ? this.#deckPose.r : this.#foePose.r, 0.25,
                                                            { delay: 0.1 + i * 0.1, done: () => s3.remove(o.node) }));
-    this.#tw.after(0.75, () => this.#openShop());
+    this.#tw.after(0.75, () => {
+      if (!sealing) return this.#openShop();
+      this.#sealing = false;
+      this.#duel.draw = stackOf(this.#run.deck);          // the stack is laid anew: the card is in it with its stamp
+      this.#beginShift();
+    });
   }
 
   // ── The supply manager's hatch ───────────────────────────────────────────
@@ -1154,7 +1216,7 @@ export class RoomScene extends Scene {
     const s3 = this.#s3, m = s3.materials;
     for (const o of this.#offers) s3.remove(o.node);
     const run = this.#run;
-    const goods = [...shopOffers(run.mods, this.#save.perks, run.shift + 1, run.deck), { kind: 'scrap', price: SCRAP_PRICE }];
+    const goods = [...shopOffers(run.mods, this.#perks, run.shift + 1, run.deck), { kind: 'scrap', price: SCRAP_PRICE }];
     if (this.#ctx.debug.stamps) for (const o of goods) if (o.kind === 'card' && !o.card.s && (o.card = stamped(o.card, 1)).s) o.price += STAMP_PRICE;
     if (this.#ctx.debug.gold) {            // a gold card on the shelf whatever the odds: the first card that can be one
       const o = goods.find(x => x.kind === 'card' && gildable(x.card));
@@ -1217,7 +1279,7 @@ export class RoomScene extends Scene {
 
   /** Swap whatever is on the shelves for new goods; every swap in the same visit costs one coupon more. */
   #reroll() {
-    const run = this.#run, price = rerollPrice(this.#rerolls);
+    const run = this.#run, price = rerollPrice(this.#rerolls, this.#perks);
     if (run.talons < price) { this.#fx('deny'); return this.#say(t('shop.noTalons', price)); }
     this.#pay(price);
     this.#rerolls++;
@@ -1366,7 +1428,7 @@ export class RoomScene extends Scene {
         if (o.kind === 'scrap') { short(add(o.node, t('hint.scrapBin'), () => this.#openScrap(), t('do.scrap', o.price), [t('key.pick'), o.price]), o.price); continue; }
         short(add(o.node, o.kind === 'card' ? cardTip(o.card, m) : modTip(o.mod), () => this.#buy(o), t('do.buy', o.price), [t('key.buy'), o.price]), o.price);
       }
-      const swap = rerollPrice(this.#rerolls);
+      const swap = rerollPrice(this.#rerolls, this.#perks);
       short(add(s3.node('hatch_reroll'), t('hint.reroll'), () => this.#reroll(), t('do.reroll', swap), [t('key.swap'), swap]), swap);
       add(s3.node('hatch_bell'), t('hint.bell'), () => this.#closeShop(), t('do.close'));
       for (const tg of out) tg.ask = true;
@@ -1381,16 +1443,22 @@ export class RoomScene extends Scene {
       return out;
     }
     if (this.#phase === 'prize') {
-      for (const e of this.#prize) add(e.node, t('hint.prize'), () => this.#openPrize(e), t('do.pick')).prize = e;
+      // a card that lies face up says what it is, and is not taken by a slip of the finger: what you see you choose
+      for (const e of this.#prize) {
+        const tg = e.open ? add(e.node, cardTip(e.card, m), () => this.#openPrize(e), t('do.pick'), [t('key.pick')])
+                          : add(e.node, t('hint.prize'), () => this.#openPrize(e), t('do.pick'));
+        tg.prize = e;
+        tg.ask = e.open;
+      }
       return out;
     }
     if (this.#phase === 'taken') {                 // the card held up has a slip of its own (see render); the other two have tags
-      for (const o of this.#prize) add(o.node, cardTip(o.card, m, t('foot.missed')));
+      for (const o of this.#prize) add(o.node, cardTip(o.card, m, t(this.#sealing ? 'foot.unsealed' : 'foot.missed')));
       return out;
     }
     if (this.#phase !== 'play') return out;
 
-    const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power);
+    const prog = this.#program, read = reading(prog.map(c => c.card), run.mods, d.power, this.#shock());
     for (const c of this.#hand) {
       if (!c || !c.node.visible) continue;
       const at = prog.indexOf(c), tip = cardTip(c.card, m);
@@ -1429,7 +1497,7 @@ export class RoomScene extends Scene {
     add(s3.node('speaker_plate'), t('hint.mouth'));
     add(s3.node('foe_ledge'), t('hint.tray'));
     add(s3.node('reader_bezel'), t('hint.reader'));
-    add(s3.node('clipboard'), { ...tipOf(t('hint.reprimands')), num: `${run.reprimands}/${reprimandLimit(this.#save.perks)}` },
+    add(s3.node('clipboard'), { ...tipOf(t('hint.reprimands')), num: `${run.reprimands}/${reprimandLimit(this.#perks)}` },
         () => { this.#paper = { k: 0 }; this.#fx('card'); }, t('do.order'));
     if (touch) whole(s3.node('toggle_plate'), this.#modsTip(), this.#toggles.flatMap(tg => [tg.nut, tg.lamp, tg.lever]));
     else this.#toggles.forEach((tg, k) => {
@@ -1508,7 +1576,7 @@ export class RoomScene extends Scene {
     if (this.#phase === 'prize') for (const e of this.#prize) {
       const n = e.node;
       moved.push({ n, t: n.t, r: n.r, s: n.s });
-      n.t = this.#foeAt(e.i, e.of, 0, 0);
+      n.t = e.at(0);
     }
     s3.updateWorld();
     const node = s3.pick(x, y, this.#cam, targets.map(tg => tg.node));
@@ -1536,7 +1604,7 @@ export class RoomScene extends Scene {
    */
   #askStub() {
     const ptr = this.#ctx.pointer;
-    if (!ptr.touch || ptr.down || !this.#focus || (this.#phase !== 'shop' && this.#phase !== 'hall')) return null;
+    if (!ptr.touch || ptr.down || !this.#focus || !['shop', 'hall', 'prize'].includes(this.#phase)) return null;
     const tg = this.#targets().find(k => k.node === this.#focus);
     if (!tg?.ask || !tg.act) return null;
     return { ...ASK_STUB, text: tg.key?.[0] ?? tg.verb, price: tg.key?.[1], color: STUB_YES, faded: !!tg.poor, act: () => { this.#focus = null; tg.act(); } };
@@ -1798,7 +1866,7 @@ export class RoomScene extends Scene {
          [chin[0], chin[1] + 0.045, chin[2]], d.foe.trait === 'armor' ? BLUE : GREEN);
 
     // your side: chosen cards count their place in the order, cards still in hand only what always applies
-    const mine = reading(prog.map(c => c.card), mods, d.power), always = mods.filter(id => id !== 'first');
+    const shock = this.#shock(), mine = reading(prog.map(c => c.card), mods, d.power, shock), always = mods.filter(id => id !== 'first');
     prog.forEach((c, i) => {
       const worth = mine.worth[i];
       if (mine.kinds[i] === 'counter' && !foeHits) return badge(c.node, '=0', RED);
@@ -1814,6 +1882,7 @@ export class RoomScene extends Scene {
     }
     const back = mirrored(b.you, b.foe);
     const extras = [
+      shock && !counting && t('note.shock'),                      // «ударник» is still to come: the first card down gets it
       mods.includes('ground') && t('note.shield', 1), mods.includes('kettle') && t('note.heal', 1),
       b.you.extra && t('note.combo', b.you.extra), back && t('note.mirror', back),
       b.you.power && t('note.amp', b.you.power), b.you.breach && t('note.breach'), b.you.dodge && t('note.dodge'),

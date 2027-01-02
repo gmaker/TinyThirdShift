@@ -457,7 +457,8 @@ try {
 
   // ── 5. a whole quarter on fast forward: nothing throws from the first shift to the commission ──
   {
-    const g = open({ foeHp: 1, deck: 'atk9,atk8,atk7' });
+    // a reserve that lasts: the prizes go into the deck, and a hand of boosts and carbon paper must not cost the robot a shift
+    const g = open({ foeHp: 1, hp: 99, deck: 'atk9,atk8,atk7' });
     g.step(3);
     const hatchOpen = () => g.s3.nodesWith('offer_').some(n => n.visible);
     let hatches = 0, turns = 0, prizes = 0, halls = 0;
@@ -812,7 +813,7 @@ try {
       if (tip?.gold) {
         ok(g.said().startsWith(ru['say.prizeGold'].split('{')[0]) && g.said().includes(tip.stamp.name), `"${g.said()}" for a gold ${tip.title} «${tip.stamp.name}»`);
         ok(!!mine?.sheen && Object.values(GOLD).includes(tip.stamp.name), 'the gold card held up has no gleam, or no name');
-      } else ok(tip?.rare, `with ?gold a prize that can be gold is not: ${tip?.title}`);
+      } else ok(tip?.rare || tip?.title === ru['type.copy'], `with ?gold a prize that can be gold is not: ${tip?.title}`);      // a rare card and carbon paper are never gold
       g.keep();
       g.step(4);
       ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after a gold prize');
@@ -833,6 +834,126 @@ try {
       ok(paid >= 2 + GOLD_PRICE && paid <= had && g.said().includes(found[0].tip.stamp.name), `a gold card bought for ${paid} of ${had} coupons; said "${g.said()}"`);
     }
     console.log(`gold cards: a strike in duplicate struck for 12, the everlasting strike came back three turns running, stronger each time, the plan took four cards, the act was signed at ${ACCEPT_AT} and not at ${ACCEPT_AT + 1}; one was picked as a prize and one bought`);
+  }
+
+  // ── 7c. the awards taken along: each of them at work in the room ────────
+  {
+    const { AWARDS, EYE_SHOWN, SEAL_CHOICES, STORE_OFF, rerollPrice } = await import('../src/game/Rules.js');
+    const coupons = g => Number(g.status().match(new RegExp(ru['status.talons'].replace('{0}', '(\\d+)')))?.[1] ?? NaN);
+    const hand = g => {
+      const out = g.held().map(node => { g.hover(g.onCard(node)); g.step(0.1); const p = g.tip(); return { node, title: p?.title ?? '', num: p?.num, stamp: p?.stamp?.name ?? '' }; });
+      g.away(); g.step(0.5);
+      return out;
+    };
+    /** The tags of the cards that lie there to be picked, left to right; a face-down one has the hint of all face-down ones. */
+    const read = (g, nodes) => nodes.map(n => { g.hover(g.onCard(n, 7.5, 10.5)); g.step(0.3); const p = g.tip(), shut = g.hint() === ru['hint.prize']; g.away(); g.step(0.2); return { n, shut, tip: p }; });
+    const plain = ru['stamp.rush'] && Object.keys(STAMPS).filter(k => !STAMPS[k].gold).map(k => ru['stamp.' + k]);
+
+    // «ударник»: the first card played in a shift works twice — it is said beforehand, shown on the card, and over after that card
+    {
+      const g = open({ awards: 'shock', foeHp: 99, hp: 99, deck: 'atk6,def4' });
+      g.step(3);
+      const note = ru['note.shock'], strike = () => hand(g).find(c => c.title === ru['type.atk']).node;
+      ok(g.texts().includes(note), `a shift begins with the shock worker, and nothing says so (${g.texts().filter(x => /[А-Я]/.test(x)).slice(0, 6)})`);
+      g.click(g.onCard(strike()));
+      ok(g.texts().includes('+6') && g.texts().includes(note), `the first strike of the shift, a 6, does not show its +6 (${g.texts().filter(x => /^[+=]/.test(x))})`);
+      g.click(g.at('btn_start'), 0.2);
+      let word = false;
+      for (let k = 0; k < 16; k++) { g.step(0.25); word ||= g.texts().includes(ru['fire.hit'].replace('{0}', 12)); }
+      ok(word, 'the first strike of the shift did not strike twice');
+      g.step(6);
+      ok(!g.texts().includes(note), 'the shock worker is still announced on the second turn');
+      g.click(g.onCard(strike()));
+      ok(!g.texts().includes('+6'), 'the second turn has a card that works twice as well');
+      const p = open({ foeHp: 99, hp: 99, deck: 'atk6,def4' });
+      p.step(3);
+      p.click(p.onCard(hand(p).find(c => c.title === ru['type.atk']).node));
+      ok(!p.texts().includes(note) && !p.texts().includes('+6'), 'a shock worker without the award');
+    }
+
+    // «глаз-алмаз»: some of the prize lies face up. Such a card says what it is; a finger is asked before it takes it
+    {
+      const g = open({ prize: true, shift: 5, awards: 'eye' });
+      g.step(1.5);
+      ok(g.said() === ru['say.prizeEye'].replace('{0}', EYE_SHOWN), `the prize with the sharp eye: "${g.said()}"`);
+      const cards = read(g, g.prizes()), up = cards.filter(c => !c.shut);
+      ok(cards.length === PRIZES && up.length === EYE_SHOWN && up.every(c => c.tip?.title && c.tip.text), `${up.length} of ${cards.length} prize cards lie face up, ${EYE_SHOWN} should`);
+      g.tap(g.onCard(up[0].n, 7.5, 10.5), 0.5);
+      ok(!g.mine() && g.prizes().length === PRIZES && g.slip()?.tip.title === up[0].tip.title && !!g.stub(ru['key.pick']), `a touch of a face-up prize: ${g.mine() ? 'taken at once' : 'lies there'}, the slip says "${g.slip()?.tip.title}", the stub ${g.stub()?.text}`);
+      g.tap(g.onStub(ru['key.pick']), 0.2);
+      g.away(); g.step(1.6);
+      ok(g.mine() === up[0].n && g.tip()?.title === up[0].tip.title && g.tip().num === up[0].tip.num, `the face-up card picked is not the one held up: ${g.tip()?.title} ${g.tip()?.num}`);
+      g.keep();
+      g.step(4);
+      ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after a prize picked with open eyes');
+      // a face-down one next to it is still taken blind, and at once; a mouse takes a face-up one with a click
+      const b = open({ prize: true, shift: 5, awards: 'eye' });
+      b.step(1.5);
+      const shut = read(b, b.prizes()).find(c => c.shut);
+      b.tap(b.onCard(shut.n, 7.5, 10.5), 0.2); b.away(); b.step(1.6);
+      ok(!!b.mine(), 'a touch of a face-down prize did not take it');
+      const m = open({ prize: true, shift: 5, awards: 'eye' });
+      m.step(1.5);
+      const seen = read(m, m.prizes()).find(c => !c.shut);
+      ok(m.pick(seen.n) === seen.n, 'a click on a face-up prize did not take it');
+      const none = open({ prize: true, shift: 5 });
+      none.step(1.5);
+      ok(read(none, none.prizes()).every(c => c.shut) && none.said() === ru['say.prize'], 'a prize card lies face up, and no sharp eye');
+    }
+
+    // «личный штамп»: before the first hand three cards of the deck lie on the table, each with a stamp; one keeps it
+    {
+      const g = open({ awards: 'seal', foeHp: 99, hp: 99 });
+      g.step(2);
+      const three = g.prizes(), size = starterDeck({}).length;
+      ok(three.length === SEAL_CHOICES && g.said() === ru['say.seal'] && !g.held().length, `${three.length} cards to stamp, ${g.held().length} in the hand, said "${g.said()}"`);
+      const cards = read(g, three);
+      ok(cards.every(c => !c.shut && plain.includes(c.tip?.stamp?.name)), `a card to stamp has no stamp on it: ${cards.map(c => c.tip?.stamp?.name)}`);
+      ok(new Set(cards.map(c => c.tip.stamp.name)).size === three.length && new Set(cards.map(c => c.tip.title)).size === three.length, `two of a stamp or of a kind: ${cards.map(c => c.tip.title + ' ' + c.tip.stamp.name)}`);
+      const boxes = three.map(n => [g.onCard(n, 0, 0), g.onCard(n, 15, 21)]);
+      ok(boxes.every(([a, b]) => a[0] >= 0 && b[0] <= W && b[0] - a[0] >= 30 && b[1] <= ASK_SLIP.y), `the cards to stamp are too small for a finger, or lie under the slip: ${JSON.stringify(boxes)}`);
+      // a finger: the first touch reads the card, the stub stamps it
+      g.tap(g.onCard(three[1], 7.5, 10.5), 0.5);
+      ok(g.prizes().length === SEAL_CHOICES && g.slip()?.tip.stamp?.name === cards[1].tip.stamp.name && !!g.stub(ru['key.pick']), 'a touch of a card to stamp: no slip that says what the stamp does, or no stub');
+      g.tap(g.onStub(ru['key.pick']), 0.2);
+      g.away(); g.step(1.6);
+      const want = cards[1].tip, name = `${want.title} ${want.num} «${want.stamp.name}»`;
+      ok(g.said() === ru['say.sealOpen'].replace('{0}', name) && g.slip()?.tip.foot === ru['foot.seal'], `the card stamped: said "${g.said()}", the slip ends with "${g.slip()?.tip.foot}"`);
+      g.keep();
+      g.step(5);
+      ok(!g.prizes().length && g.held().length === 5, `after the stamp: ${g.prizes().length} cards left lying, ${g.held().length} in the hand`);
+      g.click(g.at('deck'), 0.5);
+      const pile = g.s3.nodesWith('pile_'), stamps = [];
+      for (const n of pile) { g.hover(g.onCard(n, 7.5, 10.5)); g.step(0.1); const p = g.tip(); if (p?.stamp) stamps.push(`${p.title} ${p.num} «${p.stamp.name}»`); }
+      ok(pile.length === size && stamps.length === 1 && stamps[0] === name, `the deck of ${pile.length} (it had ${size}) holds the stamped cards [${stamps}], and should hold ${name} alone`);
+      const none = open({ foeHp: 99, hp: 99 });
+      none.step(2);
+      ok(!none.prizes().length, 'cards to stamp, and no personal stamp');
+    }
+
+    // «свой человек»: the first swap is free, there is a stamped card on the shelf after the very first shift, and it all costs less
+    {
+      const g = open({ shop: true, shift: 1, awards: 'store' });
+      g.step(3);
+      const shelf = () => g.s3.nodesWith('offer_').filter(n => n.visible).map(n => { g.hover(g.at(n.name)); g.step(0.2); return { n, tip: g.tip() }; });
+      ok(shelf().some(o => plain.includes(o.tip?.stamp?.name)), 'a friend in supply, and no stamped card on the shelf after the first shift');
+      ok(g.texts().includes('0'), 'the key that swaps the goods does not say the swap is free');
+      const had = coupons(g);
+      g.hover(g.at('hatch_reroll')); g.step(0.2);
+      g.click(g.at('hatch_reroll'), 0.6);
+      ok(coupons(g) === had, `a free swap cost ${had - coupons(g)} coupons`);
+      ok(shelf().some(o => plain.includes(o.tip?.stamp?.name)), 'the swapped shelf has no stamped card');
+      g.hover(g.at('hatch_reroll')); g.step(0.2);
+      g.click(g.at('hatch_reroll'), 0.6);
+      ok(had - coupons(g) === rerollPrice(1, { store: 1 }) && rerollPrice(1, { store: 1 }) === 1, `the second swap cost ${had - coupons(g)}`);
+      const p = open({ shop: true, shift: 1 });
+      p.step(3);
+      const was = coupons(p);
+      p.hover(p.at('hatch_reroll')); p.step(0.2);
+      p.click(p.at('hatch_reroll'), 0.6);
+      ok(was - coupons(p) === 1, `without a friend the first swap cost ${was - coupons(p)}`);
+    }
+    console.log(`awards: the shock worker's first strike struck for 12 and the second for 6; ${EYE_SHOWN} of ${PRIZES} prize cards lay face up and a finger was asked before it took one; a card of the deck was stamped before the first hand; the first swap at the hatch was free (${AWARDS.length} awards, ${STORE_OFF} off)`);
   }
 
   // ── 8. the order, a finger, and what the tags explain ───────────────────
@@ -1067,19 +1188,22 @@ try {
 
   // ── 9. the personnel office: a slip of paper under the list says what a perk gives ──
   {
-    const { YardScene, PERK_SLIP, PERK_STUB, ROW_H } = await import('../src/scenes/YardScene.js');
-    const { PERKS, perkPrice, maxHp } = await import('../src/game/Rules.js');
+    const { YardScene, PERK_SLIP, PERK_STUB, ROW_H, AWARD_SLIP, AWARD_STUB } = await import('../src/scenes/YardScene.js');
+    const { PERKS, perkPrice, maxHp, AWARDS, AWARD_SLOTS, awardBonus } = await import('../src/game/Rules.js');
     const yard = await loadGlb('art/yard.glb'), KEY = 'tiny-third-shift/save-v1';
-    const office = save => {
+    const office = (save, page = 'perks') => {
       store.clear();
       store.set(KEY, JSON.stringify(save));
       let clicks = [];
       const pointer = { inside: false, x: 0, y: 0, touch: false, down: false, consumeClick() {}, consumeKey() { return null; }, takeClicks() { const c = clicks; clicks = []; return c; } };
-      const scene = new YardScene({ renderer: screen, pointer, assets: { yard }, debug: {}, sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto() {} }, 'perks');
+      const scene = new YardScene({ renderer: screen, pointer, assets: { yard }, debug: {}, sfx: new Proxy({}, { get: () => () => {} }), voice: { say() {} }, goto() {} }, page);
       scene.init();
       const o = {
         frame() { slips = []; lines = []; stubs = []; scene.update(1 / 60); scene.render(screen); },
-        stub: () => stubs.find(b => b.box.y === PERK_STUB.y) ?? null,       // the key under the slip; the buttons of the menu are keys too
+        stub: () => stubs.find(b => b.box.y === (page === 'perks' ? PERK_STUB : AWARD_STUB).y) ?? null,       // the key under the slip; the buttons of the menu are keys too
+        /** A button of the menu, by its word; and the middle of a row of the awards, found as a perk's is. */
+        key: text => stubs.find(b => b.text === text) ?? null,
+        award(id) { o.frame(); return [W >> 1, lines.find(l => l.text === ru['award.' + id] && !l.onPaper).y + 3]; },
         slip: () => slips[0]?.tip ?? null,
         /** The middle of a perk's row: found by where its name is typed. */
         row(id) { o.frame(); return [W >> 1, lines.find(l => l.text === ru['perk.' + id] && !l.onPaper).y + 3]; },
@@ -1134,6 +1258,65 @@ try {
     o.press(on(PERK_STUB), true);
     ok(!o.saved().perks.tough, 'a faded stub gave the perk away');
     console.log(`personnel office: slip under the list, «${ru['perk.tough']}» read (${hp(0)} → ${hp(1)}) and bought; a finger picks a row and takes the perk with the stub`);
+
+    // ── 9b. the other page of the office: the awards — got once, and only some of them go with you ──
+    const mid = b => [b.x + (b.w >> 1), b.y + (b.h >> 1)], fee = id => AWARDS.find(a => a.id === id).price;
+    const click = verb => ru['tip.click'].replace('{0}', verb), worn = () => o.saved().worn, held = () => o.saved().awards;
+    o = office({ seniority: fee('shock') + fee('eye') + 2, perks: {} });
+    ok(!!o.key(ru['menu.awards']) && !!o.key(ru['menu.back']) && o.key(ru['menu.awards']).box.y === o.key(ru['menu.back']).box.y, 'the perks page has no key to the awards beside the way back');
+    ok(o.key(ru['menu.awards']).box.w >= 60 && o.key(ru['menu.awards']).box.h >= 30 && o.key(ru['menu.awards']).box.x + o.key(ru['menu.awards']).box.w <= o.key(ru['menu.back']).box.x, 'the two keys under the perks are too small for a finger, or lie on each other');
+    o.press(mid(o.key(ru['menu.awards']).box));
+    ok(lines.some(l => l.text === ru['awards.title']) && AWARDS.every(a => lines.some(l => l.text === ru['award.' + a.id])) && !!o.key(ru['menu.perks']), 'the key to the awards did not open their page');
+    ok(o.slip()?.title === ru['awards.aboutTitle'] && slips[0].box === AWARD_SLIP && lines.some(l => l.text === ru['awards.slots'].replace('{0}', 0).replace('{1}', AWARD_SLOTS)), `the page of the awards with nothing pointed at: "${o.slip()?.title}"`);
+    o.press(mid(o.key(ru['menu.perks']).box));
+    ok(lines.some(l => l.text === ru['perks.title']) && PERKS.every(p => lines.some(l => l.text === ru['perk.' + p.id])), 'the key back to the perks did not open them');
+
+    // a mouse: the slip says what the award gives and what a click does; a click gets it, and it goes with you at once
+    o = office({ seniority: fee('shock') + fee('eye') + 2, perks: {} }, 'awards');
+    o.point(o.award('shock'));
+    slip = o.slip();
+    ok(slip?.title === ru['award.shock'] && slip.text === ru['award.shock.desc'] && slip.foot === click(ru['perks.do'].replace('{0}', fee('shock'))), `the slip of an award: "${slip?.title}" / "${slip?.foot}"`);
+    o.press(o.award('shock'));
+    ok(held().join() === 'shock' && worn().join() === 'shock' && o.saved().seniority === fee('eye') + 2, `a click did not get the award: held ${held()}, with you ${worn()}, seniority ${o.saved().seniority}`);
+    ok(o.slip().num === ru['awards.worn'] && o.slip().foot === click(ru['awards.leave']), `an award that goes with you: "${o.slip().num}" / "${o.slip().foot}"`);
+    o.press(o.award('shock'));
+    ok(held().join() === 'shock' && !worn().length && o.saved().seniority === fee('eye') + 2, `a click on an award that goes with you: held ${held()}, with you ${worn()}`);
+    ok(o.slip().num === ru['awards.kept'] && o.slip().foot === click(ru['awards.take']), `an award left on file: "${o.slip().num}" / "${o.slip().foot}"`);
+    o.press(o.award('shock'));
+    o.press(o.award('eye'));
+    ok(held().join() === 'shock,eye' && worn().join() === 'shock,eye' && o.saved().seniority === 2, `two awards got: held ${held()}, with you ${worn()}, seniority ${o.saved().seniority}`);
+    ok(o.slip().text.includes(String(awardBonus('eye'))), `the slip of the sharp eye does not say how many cards lie face up: ${o.slip().text}`);
+    o.point(o.award('seal'));
+    ok(o.slip().foot === ru['perks.poor'].replace('{0}', fee('seal')).replace('{1}', 2), `an award beyond your means ends its slip with "${o.slip().foot}"`);
+    o.press(o.award('seal'));
+    ok(held().join() === 'shock,eye' && o.saved().seniority === 2, 'an award was got on credit');
+
+    // a finger: a touch picks the row, the stub under the slip does the rest; with the places full a third award stays on file
+    o = office({ seniority: fee('shock') + 1, perks: {}, awards: ['eye', 'seal', 'store'], worn: ['eye', 'seal'] }, 'awards');
+    o.press(o.award('store'), true);
+    ok(worn().join() === 'eye,seal' && o.slip()?.title === ru['award.store'], 'a touch of a row took the award along');
+    ok(o.slip().foot === ru['awards.full'].replace('{0}', AWARD_SLOTS) && o.stub()?.text === ru['key.take'] && o.stub().look.faded, `the places are full: "${o.slip().foot}", the stub "${o.stub()?.text}" ${o.stub()?.look.faded ? 'faded' : 'awake'}`);
+    o.press(mid(AWARD_STUB), true);
+    ok(worn().join() === 'eye,seal', `a faded stub took a third award along: ${worn()}`);
+    o.press(o.award('eye'), true);
+    ok(o.slip().foot === undefined && o.stub()?.text === ru['key.leave'] && !o.stub().look.faded, `an award that goes with you, under a finger: "${o.slip().foot}", the stub "${o.stub()?.text}"`);
+    o.press(mid(AWARD_STUB), true);
+    ok(worn().join() === 'seal' && held().length === 3, `the stub did not leave the award on file: with you ${worn()}, held ${held()}`);
+    o.press(o.award('store'), true);
+    o.press(mid(AWARD_STUB), true);
+    ok(worn().join() === 'seal,store', `a place came free, and the award did not take it: ${worn()}`);
+    o.press(o.award('shock'), true);
+    ok(o.stub()?.text === ru['key.perk'] && o.stub().look.price === fee('shock') && !o.stub().look.faded, `an award you can afford, under a finger: the stub "${o.stub()?.text}" ${o.stub()?.look.price}`);
+    o.press(mid(AWARD_STUB), true);
+    ok(held().includes('shock') && o.saved().seniority === 1 && worn().join() === 'seal,store', `an award got with the places full: held ${held()}, with you ${worn()}, seniority ${o.saved().seniority}`);
+
+    // and the room takes along what the office says: the award that goes with you is at work, the one on file is not
+    for (const [carry, want] of [[['shock'], true], [[], false]]) {
+      const g = open({ foeHp: 99, hp: 99, deck: 'atk6,def4' }, { runs: 1, save: { awards: ['shock'], worn: carry } });
+      g.step(3);
+      ok(g.texts().includes(ru['note.shock']) === want, `the shock worker ${carry.length ? 'goes with you' : 'is on file'}, and the room ${want ? 'does not know it' : 'has him at work'}`);
+    }
+    console.log(`awards page: «${ru['award.shock']}» got for ${fee('shock')} and taken along, left on file and taken again; with ${AWARD_SLOTS} places full a third stays on file; the room has at work only what goes with you`);
   }
 
   // ── 10. a turn counted on the table, card by card; coupons on the counter ──

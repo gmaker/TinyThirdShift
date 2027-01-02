@@ -5,7 +5,7 @@ import { W, H }     from '../gfx/Renderer.js';
 import { mat4, quat, lerp3 } from '../math/m4.js';
 import { easeInOut } from '../game/Tween.js';
 import { Save }     from '../game/Save.js';
-import { PERKS, perkPrice, maxHp, startTalons, discardsPerShift } from '../game/Rules.js';
+import { PERKS, perkPrice, maxHp, startTalons, discardsPerShift, AWARDS, AWARD_SLOTS, awardBonus } from '../game/Rules.js';
 import { t, LANGS, getLang, setLang } from '../i18n/I18n.js';
 import { Tip, printColor } from '../gfx/Tip.js';
 
@@ -24,8 +24,17 @@ export const ROW_Y = PANEL.y + 21, ROW_H = 24;
 export const PERK_SLIP = { x: PANEL.x + 4, y: ROW_Y + PERKS.length * ROW_H + 6, w: PANEL.w - 8, h: 80 };
 /** Under the slip, for a finger: the stub that takes the next level of the perk picked. */
 export const PERK_STUB = { x: 36, y: PERK_SLIP.y + PERK_SLIP.h + 8, w: 168, h: 36 };
+/**
+ * The awards have a page of their own in the personnel office: a line that says how many of them go with
+ * you, a row for each — taller, there are few of them — and the same slip and stub under the rows.
+ */
+export const AWARD_ROW_Y = PANEL.y + 36, AWARD_ROW_H = 30;
+export const AWARD_SLIP = { x: PANEL.x + 4, y: AWARD_ROW_Y + AWARDS.length * AWARD_ROW_H + 6, w: PANEL.w - 8, h: 80 };
+export const AWARD_STUB = { x: 36, y: AWARD_SLIP.y + AWARD_SLIP.h + 8, w: 168, h: 36 };
 /** A button of the menu: big enough for a thumb, and low on the screen, where the thumb is. */
 const BUTTON_W = 168, BUTTON_H = 30, BACK_Y = PANEL.y + PANEL.h - BUTTON_H - 8;
+/** The two pages of the personnel office have two buttons at the bottom, side by side: the other page, and the way back. */
+const HALF_W = 106, HALF_X = [10, W - 10 - HALF_W];
 
 /** The perks that come down to a number: what that number is with the levels in `perks`. */
 const PERK_FIGURE = {
@@ -54,13 +63,46 @@ export function perkSlip(perk, perks, seniority, touch = false) {
   };
 }
 
+/**
+ * Where an award stands and what a press of it would do: get it (`buy`, for `price` of seniority), take it
+ * along (`take`) or leave it on file (`leave`). `can` is false when a press does nothing: too little
+ * seniority, or AWARD_SLOTS of them go with you already.
+ * @param {object} award     an entry of AWARDS
+ * @param {string[]} held    the awards you have
+ * @param {string[]} worn    the ones that go with you
+ * @param {number} seniority
+ */
+export function awardState(award, held, worn, seniority) {
+  const have = held.includes(award.id), on = have && worn.includes(award.id);
+  if (!have) return { have, on, verb: 'buy', price: award.price, can: seniority >= award.price };
+  if (on) return { have, on, verb: 'leave', can: true };
+  return { have, on, verb: 'take', can: worn.filter(id => held.includes(id)).length < AWARD_SLOTS };
+}
+
+/**
+ * What an award's slip says: its name and where it is — with you or on file; what it gives; and at the
+ * bottom what a press does, or why it does nothing.
+ * @param {boolean} [touch]  a finger has a stub under the slip to press: the slip does not say what a press does
+ * @returns {import('../gfx/Tip.js').TipData}
+ */
+export function awardSlip(award, held, worn, seniority, touch = false) {
+  const st = awardState(award, held, worn, seniority);
+  const press = { buy: t('perks.do', award.price), take: t('awards.take'), leave: t('awards.leave') }[st.verb];
+  return {
+    title: t('award.' + award.id), num: st.on ? t('awards.worn') : st.have ? t('awards.kept') : '', color: printColor(award.color),
+    text: t(`award.${award.id}.desc`, awardBonus(award.id)),
+    foot: !st.can ? (st.verb === 'buy' ? t('perks.poor', award.price, seniority) : t('awards.full', AWARD_SLOTS)) : touch ? undefined : t('tip.click', press),
+  };
+}
+
 const KEY_YES = [70, 128, 76], KEY_NO = [150, 64, 52], KEY_PLAIN = [66, 72, 86];
 const TITLE = [255, 214, 150], AMBER = [255, 190, 90], LIGHT = [225, 228, 240], DIM = [120, 124, 136];
 const GREEN = [150, 240, 170], RED = [255, 120, 100];
 
 /**
  * The main menu, set on a winter night in front of the institute: Play walks you to the door; Perks is the personnel office, where
- * seniority buys what stays between runs; Settings holds the language and the sound.
+ * seniority buys what stays between runs — the perks on one page, the awards on the other, where you also
+ * say which of them go with you; Settings holds the language and the sound.
  * A finished run comes back here straight into the personnel office.
  *
  * The screen stands upright, as a phone is held. The buttons are in its lower half, under the thumb. In the
@@ -77,13 +119,13 @@ export class YardScene extends Scene {
   #walk = -1;          // seconds into the walk, -1 = still standing
   #flakes = [];
 
-  /** @type {'main'|'perks'|'settings'} */ #screen;
+  /** @type {'main'|'perks'|'awards'|'settings'} */ #screen;
   /** @type {import('../game/Save.js').SaveData} */ #save;
   #note = ''; #noteT = 0;
   #resetArmed = false;
-  #looked = null;      // the perk a finger picked: its slip lies under the list, and the stub under the slip takes it
+  #looked = null;      // the perk or the award a finger picked: its slip lies under the list, and the stub under the slip takes it
 
-  /** @param {'main'|'perks'|'settings'} [screen]  which menu screen to open on */
+  /** @param {'main'|'perks'|'awards'|'settings'} [screen]  which menu screen to open on */
   constructor(ctx, screen = 'main') {
     super();
     this.#ctx = ctx;
@@ -135,10 +177,10 @@ export class YardScene extends Scene {
       for (const c of clicks) {
         const it = this.#items(c.touch).find(i => inside(i, c.x, c.y));
         // a finger cannot hover over a row to read what the perk does: its touch picks the row, the stub takes the perk
-        if (it?.kind === 'perk') this.#looked = it.perk.id;
+        if (it?.kind === 'row') this.#looked = it.id;
         else if (it?.kind !== 'stub') this.#looked = null;
-        if (!it?.act || (c.touch && it.kind === 'perk')) continue;
-        this.#ctx.sfx?.[it.kind === 'button' ? 'tick' : 'buy']();
+        if (!it?.act || (c.touch && it.kind === 'row')) continue;
+        this.#ctx.sfx?.[it.kind === 'button' || it.quiet ? 'tick' : 'buy']();
         it.act();
       }
       if (key && this.#screen === 'main' && this.#walk < 0) this.#walk = 0;
@@ -187,17 +229,23 @@ export class YardScene extends Scene {
     this.#screen = screen;
     this.#resetArmed = false;
     this.#noteT = 0;
+    this.#looked = null;
   }
 
   /**
-   * Everything that can be pressed on the current screen: buttons, on the perks screen a row per perk, and
-   * for a finger that has picked a perk it can still raise — the stub that takes it.
+   * Everything that can be pressed on the current screen: buttons, in the personnel office a row per perk
+   * or per award, and for a finger that has picked a row — the stub that does what a click on it would.
    * @param {boolean} [touch]  the pointer is a finger
    */
   #items(touch = this.#ctx.pointer.touch) {
     const s = this.#save, items = [];
-    const button = (text, y, act, w = BUTTON_W, color = KEY_PLAIN) =>
-      items.push({ kind: 'button', x: Math.round((W - w) / 2), y, w, h: BUTTON_H, text, act, color });
+    const button = (text, y, act, w = BUTTON_W, color = KEY_PLAIN, x = Math.round((W - w) / 2)) =>
+      items.push({ kind: 'button', x, y, w, h: BUTTON_H, text, act, color });
+    // the bottom of either page of the personnel office: the other page, and the way back
+    const pages = (other, text) => {
+      button(text, BACK_Y, () => this.#open(other), HALF_W, KEY_PLAIN, HALF_X[0]);
+      button(t('menu.back'), BACK_Y, () => this.#open('main'), HALF_W, KEY_PLAIN, HALF_X[1]);
+    };
 
     if (this.#screen === 'main') {
       button(t('menu.play'), 286, () => { this.#walk = 0; }, BUTTON_W, KEY_YES);
@@ -207,10 +255,21 @@ export class YardScene extends Scene {
       PERKS.forEach((perk, i) => {
         const level = s.perks[perk.id] ?? 0, maxed = level >= perk.max, price = perkPrice(perk, s.perks);
         const poor = s.seniority < price, act = maxed || poor ? null : () => this.#buy(perk, price);
-        items.push({ kind: 'perk', x: PANEL.x + 4, y: ROW_Y + i * ROW_H, w: PANEL.w - 8, h: ROW_H - 1, perk, level, maxed, price, poor, act });
+        items.push({ kind: 'row', id: perk.id, x: PANEL.x + 4, y: ROW_Y + i * ROW_H, w: PANEL.w - 8, h: ROW_H - 1, perk, level, maxed, price, poor, act });
         if (touch && this.#looked === perk.id && !maxed) items.push({ kind: 'stub', ...PERK_STUB, text: t('key.perk'), price, poor, act });
       });
-      button(t('menu.back'), BACK_Y, () => this.#open('main'));
+      pages('awards', t('menu.awards'));
+    } else if (this.#screen === 'awards') {
+      AWARDS.forEach((award, i) => {
+        const st = awardState(award, s.awards, s.worn, s.seniority), quiet = st.verb !== 'buy';
+        const act = !st.can ? null : () => this.#award(award, st.verb);
+        items.push({ kind: 'row', id: award.id, x: PANEL.x + 4, y: AWARD_ROW_Y + i * AWARD_ROW_H, w: PANEL.w - 8, h: AWARD_ROW_H - 1, award, st, act, quiet });
+        if (touch && this.#looked === award.id) {
+          items.push({ kind: 'stub', ...AWARD_STUB, text: t({ buy: 'key.perk', take: 'key.take', leave: 'key.leave' }[st.verb]),
+                       price: st.price, poor: !st.can, color: st.verb === 'leave' ? KEY_PLAIN : KEY_YES, act, quiet });
+        }
+      });
+      pages('perks', t('menu.perks'));
     } else {
       const lang = LANGS.find(l => l.id === getLang()) ?? LANGS[0];
       button(t('settings.lang', lang.name), ROW_Y + 8, () => this.#nextLang(), 212);
@@ -227,6 +286,19 @@ export class YardScene extends Scene {
     s.perks[perk.id] = (s.perks[perk.id] ?? 0) + 1;
     Save.store(s);
     this.#ctx.voice?.say(t('perk.' + perk.id), 'clerk');
+  }
+
+  /** Get an award — it goes with you at once if there is room — or say whether one you have goes with you. */
+  #award(award, verb) {
+    const s = this.#save;
+    s.worn = s.worn.filter(id => s.awards.includes(id) && id !== award.id);
+    if (verb === 'buy') {
+      s.seniority -= award.price;
+      s.awards.push(award.id);
+      this.#ctx.voice?.say(t('award.' + award.id), 'clerk');
+    }
+    if (verb !== 'leave' && s.worn.length < AWARD_SLOTS) s.worn.push(award.id);
+    Save.store(s);
   }
 
   #nextLang() {
@@ -258,8 +330,9 @@ export class YardScene extends Scene {
     const s = this.#save, ptr = this.#ctx.pointer, items = this.#items();
     // what lights up: under a mouse — what it points at; under a finger — only what it is on right now
     const hover = ptr.inside && (!ptr.touch || ptr.down) ? items.find(it => inside(it, ptr.x, ptr.y)) : null;
-    // the perk the slip is about: the one a mouse points at, the one a finger picked
-    const picked = ptr.touch ? PERKS.find(p => p.id === this.#looked) : hover?.kind === 'perk' ? hover.perk : null;
+    // the row the slip is about: the one a mouse points at, the one a finger picked
+    const row = ptr.touch ? items.find(it => it.kind === 'row' && it.id === this.#looked) : hover?.kind === 'row' ? hover : null;
+    const picked = row?.perk ?? null, office = this.#screen === 'perks' || this.#screen === 'awards';
     const centred = (text, y, color, scale = 1) =>
       FontRu.drawText(renderer, text, Math.round((W - FontRu.measure(text, scale)) / 2), y, ...color, scale);
 
@@ -271,15 +344,27 @@ export class YardScene extends Scene {
     } else {
       renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 6, 8, 14, 225);
       renderer.fillRect(PANEL.x, PANEL.y, PANEL.w, 16, 30, 22, 10, 255);
-      FontRu.drawText(renderer, t(this.#screen === 'perks' ? 'perks.title' : 'settings.title'), PANEL.x + 8, PANEL.y + 5, ...AMBER);
+      FontRu.drawText(renderer, t({ perks: 'perks.title', awards: 'awards.title' }[this.#screen] ?? 'settings.title'), PANEL.x + 8, PANEL.y + 5, ...AMBER);
     }
 
-    if (this.#screen === 'perks') {
+    if (office) {
       const purse = t('perks.seniority', s.seniority);
       FontRu.drawText(renderer, purse, PANEL.x + PANEL.w - 8 - FontRu.measure(purse), PANEL.y + 5, ...TITLE);
+    }
+    if (this.#screen === 'perks') {
       // the slip under the list: the perk picked, or — with none — what all this is for
       Tip.slip(renderer, picked ? perkSlip(picked, s.perks, s.seniority, ptr.touch)
         : { title: t('perks.aboutTitle'), text: t('perks.about'), foot: t(ptr.touch ? 'perks.touch' : 'perks.hover') }, PERK_SLIP);
+    }
+    if (this.#screen === 'awards') {
+      // over the rows: how many of them go with you, in words and as a lamp for each place
+      const on = s.worn.filter(id => s.awards.includes(id)).length, line = t('awards.slots', on, AWARD_SLOTS), ly = PANEL.y + 23;
+      FontRu.drawText(renderer, line, PANEL.x + 8, ly, ...LIGHT);
+      for (let k = 0; k < AWARD_SLOTS; k++) {
+        renderer.fillRect(PANEL.x + PANEL.w - 8 - (AWARD_SLOTS - k) * 11, ly - 1, 9, 9, ...(k < on ? [150, 240, 170, 255] : [50, 54, 64, 255]));
+      }
+      Tip.slip(renderer, row ? awardSlip(row.award, s.awards, s.worn, s.seniority, ptr.touch)
+        : { title: t('awards.aboutTitle'), text: t('awards.about', AWARD_SLOTS), foot: t(ptr.touch ? 'perks.touch' : 'perks.hover') }, AWARD_SLIP);
     }
     if (this.#screen === 'settings' && this.#noteT > 0) centred(this.#note, ROW_Y + 164, GREEN);
 
@@ -291,7 +376,17 @@ export class YardScene extends Scene {
       }
       if (it.kind === 'stub') {
         const lit = it === hover && !it.poor;
-        Tip.stub(renderer, it.text, it, { color: KEY_YES, price: it.price, chip: AMBER, hot: lit, down: lit && ptr.down, faded: it.poor });
+        Tip.stub(renderer, it.text, it, { color: it.color ?? KEY_YES, price: it.price, chip: AMBER, hot: lit, down: lit && ptr.down, faded: it.poor });
+        continue;
+      }
+      if (it.award) {
+        // an award's row: its colour, its name, and on the right where it is — with you, on file — or what it costs
+        const st = it.st, lit = it === hover || it === row, ty = it.y + ((it.h - 7) >> 1);
+        if (lit) renderer.fillRect(it.x, it.y, it.w, it.h, ...(it.act ? [70, 50, 20, 235] : [28, 30, 38, 235]));
+        renderer.fillRect(it.x, it.y, 3, it.h, ...printColor(it.award.color), 255);
+        FontRu.drawText(renderer, t('award.' + it.award.id), it.x + 9, ty, ...(st.on ? GREEN : st.have || st.can ? LIGHT : DIM));
+        const state = st.on ? t('awards.worn') : st.have ? t('awards.kept') : String(st.price);
+        FontRu.drawText(renderer, state, it.x + it.w - 6 - FontRu.measure(state), ty, ...(st.on ? GREEN : st.have ? LIGHT : st.can ? AMBER : DIM));
         continue;
       }
       // a perk row: its colour (the slip's strip has the same), name, a pip per level, and the price of the next one

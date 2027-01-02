@@ -139,6 +139,51 @@ const FRAMES = {
     h.tap(h.px(h.s3.nodesWith('offer_').filter(n => n.visible)[0].t), 0.6);
     h.shot('gold_shop_ask');
   },
+  /**
+   * The awards: their page in the personnel office (nothing picked, one taken along under a finger, one
+   * beyond your means, the places full), and each of them at work in the room — the three cards to stamp
+   * and the one picked, the shock worker's first card, two prize cards face up, the free swap at the hatch.
+   */
+  awards() {
+    const office = save => { const o = open(YardScene, {}, { save: { runs: 2, ...save }, arg: 'awards' }); o.step(1); return o; };
+    const row = k => [120, 42 + 30 * k + 14];
+    let o = office({ seniority: 19, awards: ['seal'], worn: ['seal'] });
+    o.shot('awards');
+    o.tap(row(1));
+    o.shot('awards_worn');
+    o.tap(row(3));
+    o.shot('awards_buy');
+    o = office({ seniority: 3, awards: ['eye', 'seal', 'store'], worn: ['eye', 'seal'] });
+    o.tap(row(2));
+    o.shot('awards_full');
+    o.tap(row(3));
+    o.shot('awards_poor');
+    const p = open(YardScene, {}, { save: { runs: 2, seniority: 19 }, arg: 'perks' });
+    p.step(1);
+    p.shot('awards_perks');
+
+    const s = open(RoomScene, { awards: 'seal' });
+    s.step(2);
+    s.shot('seal');
+    s.tap(s.onCard(s.prizes()[1]), 0.6);
+    s.shot('seal_ask');
+    s.tap([120, 402], 2.2);
+    s.shot('seal_taken');
+    const k = open(RoomScene, { awards: 'shock', deck: 'atk6,gear3,def4' });
+    k.step(3.5);
+    k.shot('shock');
+    k.tap(k.onCard(k.held()[0], 7.5, 4));
+    k.tap(k.onCard(k.held()[0], 7.5, 4));
+    k.away();
+    k.step(0.3);
+    k.shot('shock_played');
+    const e = open(RoomScene, { prize: true, shift: 5, awards: 'eye' });
+    e.step(1.5);
+    e.shot('eye');
+    const h = open(RoomScene, { shop: true, shift: 2, awards: 'store' });
+    h.step(3);
+    h.shot('store');
+  },
   /** The table as a turn begins. */
   table() {
     const g = open(RoomScene);

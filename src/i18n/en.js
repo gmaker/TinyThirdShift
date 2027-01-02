@@ -102,6 +102,7 @@ export const en = {
   'note.shield': '+{0} SHIELD', 'note.heal': '+{0} HEAL', 'note.combo': '+{0} STREAK', 'note.mirror': '+{0} MIRROR',
   'note.amp': '+{0} CLOCK', 'note.breach': 'NO SHIELD', 'note.dodge': 'IT MISSES', 'note.self': '-{0} YOU',
   'note.talons': '+{0} COUPON', 'note.full': 'RESERVE FULL', 'note.tenure': 'TENURE +1', 'note.accept': 'ACT SIGNED', 'note.eternal': 'EVERLASTING +{0}',
+  'note.shock': 'SHOCK WORK: 1ST CARD ×2',
   // the word on a card that has had its say: what it added to the turn
   'fire.hit': 'STRIKE {0}', 'fire.pierce': 'PIERCE {0}', 'fire.shield': 'SHIELD {0}', 'fire.heal': 'HEALING +{0}',
   'fire.gear': 'NEXT +{0}', 'fire.amp': 'CLOCK +{0}', 'fire.counter': 'RECOIL {0}', 'fire.jam': 'STATIC -{0}',
@@ -123,6 +124,9 @@ export const en = {
   'say.prizeStamp': 'A STAMPED CARD: {0}. IT IS YOURS.',
   'say.prizeGold': 'A GOLD CARD: {0}. IT IS YOURS.',
   'say.prizeTaken': 'INTO THE DECK: {0}.',
+  'say.prizeEye': 'THREE CARDS FELL OUT, {0} OF THEM FACE UP. ONE IS YOURS.',
+  'say.seal': 'PERSONAL STAMP: WHICH CARD GETS IT?',
+  'say.sealOpen': 'STAMPED: {0}.',
   'prize.take': 'KEEP IT',
   'say.deck': 'YOUR DECK: {0} CARDS.',
   'deck.close': 'PUT AWAY',
@@ -183,11 +187,12 @@ export const en = {
   'hint.prize': 'FACE DOWN: YOU MAY TAKE ONLY ONE OF THE THREE',
   // the bottom of a tag: whose card it is and what a press will do
   'foot.foe': 'ITS MOVE', 'foot.have': 'IN YOUR DECK: {0}', 'foot.new': 'NEW TO YOUR DECK', 'foot.missed': 'THE MACHINE KEEPS IT',
+  'foot.unsealed': 'STAYS WITHOUT A STAMP', 'foot.seal': 'YOURS ALL QUARTER',
   'foot.used': 'ALREADY PLAYED THIS SHIFT',
   'tip.click': 'CLICK - {0}', 'tip.tap': 'TAP - {0}',
   'do.play': 'ONTO THE TABLE', 'do.back': 'BACK TO YOUR HAND', 'do.launch': 'PLAY THE TURN', 'do.discard': 'SWAP THE CARDS',
   // the words on the keys: the price is on a ticket beside the word
-  'key.buy': 'BUY', 'key.swap': 'SWAP', 'key.pick': 'PICK', 'key.scrap': 'WRITE OFF', 'key.perk': 'TAKE',
+  'key.buy': 'BUY', 'key.swap': 'SWAP', 'key.pick': 'PICK', 'key.scrap': 'WRITE OFF', 'key.perk': 'TAKE', 'key.take': 'TAKE ALONG', 'key.leave': 'LEAVE',
   'do.buy': 'BUY FOR {0}', 'do.pick': 'TAKE THIS ONE', 'do.reroll': 'SWAP FOR {0}', 'do.close': 'NEXT',
   'do.scrap': 'PICK A CARD FOR {0}', 'do.mark': 'PULL IT OUT', 'do.order': 'READ THE ORDER', 'do.deck': 'SPREAD THE DECK',
   // tags of the two forecast displays: where the number comes from
@@ -207,7 +212,7 @@ export const en = {
 
   // main menu
   'title': 'THE THIRD SHIFT',
-  'menu.play': 'PLAY', 'menu.perks': 'PERKS', 'menu.settings': 'SETTINGS', 'menu.back': 'BACK',
+  'menu.play': 'PLAY', 'menu.perks': 'PERKS', 'menu.settings': 'SETTINGS', 'menu.back': 'BACK', 'menu.awards': 'AWARDS',
   'menu.info': 'QUARTER {0}   SENIORITY {1}',
   'perks.title': 'PERSONNEL OFFICE',
   'perks.seniority': 'SENIORITY: {0}',
@@ -222,6 +227,17 @@ export const en = {
   'perks.do': 'GET IT FOR {0}',
   'perks.owned': 'ALL OF IT IS YOURS',
   'perks.poor': 'COSTS {0} SENIORITY. YOU HAVE {1}',
+  'awards.title': 'PERSONNEL: AWARDS',
+  'awards.slots': 'GOING WITH YOU: {0} OF {1}',
+  'awards.aboutTitle': 'AWARDS',
+  'awards.about': 'AN AWARD IS DEAR AND IS GOT ONCE. NO MORE THAN {0} GO WITH YOU INTO A QUARTER - WHICH ONES, YOU SAY HERE.',
+  'awards.worn': 'WITH YOU', 'awards.kept': 'ON FILE',
+  'awards.take': 'TAKE IT ALONG', 'awards.leave': 'LEAVE IT ON FILE',
+  'awards.full': 'NO ROOM ({0}): LEAVE ONE FIRST',
+  'award.eye': 'SHARP EYE',            'award.eye.desc': 'OF THE THREE PRIZE CARDS {0} LIE FACE UP: YOU SEE WHAT YOU TAKE.',
+  'award.store': 'A FRIEND IN SUPPLY', 'award.store.desc': 'CARDS AND MODULES IN SUPPLY COST {0} LESS, THE FIRST SWAP OF THE GOODS IS FREE, AND THERE IS ALWAYS A STAMPED CARD ON THE SHELF.',
+  'award.shock': 'SHOCK WORKER',       'award.shock.desc': 'THE FIRST CARD YOU PLAY IN A SHIFT WORKS TWICE. EVERY SHIFT.',
+  'award.seal': 'PERSONAL STAMP',      'award.seal.desc': 'BEFORE THE FIRST SHIFT OF A QUARTER YOU STAMP ONE OF {0} CARDS OF YOUR DECK - YOUR PICK.',
   'settings.title': 'SETTINGS',
   'settings.lang': 'LANGUAGE: {0}',
   'settings.sound': 'SOUND: {0}',

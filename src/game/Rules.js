@@ -300,16 +300,19 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * A card stamped «связка» hands LINK_BONUS on to the card after it, the way a boost would — and does its own work too;
  * one stamped «именная» is worth NAMED_BONUS more wherever it stands. A gold card «в двух экземплярах» works
  * twice: whatever it comes to, with every bonus it took, counts double (a ram's share of the shield too).
+ * The first `shock` cards work once more on top of that (see shockOf) — an overclock card among them too.
  * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
  * boost with no card after it to take it.
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]  overclock gathered in the turns before
+ * @param {number} [shock]  how many of the first cards work once more
  * @returns {{ kinds: (CardType|null)[], worth: number[], power: number, idle: boolean[] }}
  */
-export function reading(cards, mods = [], power = 0) {
+export function reading(cards, mods = [], power = 0, shock = 0) {
   const has = id => mods.includes(id);
   const kinds = [], base = [];
+  const times = cards.map((c, i) => (c.s === 'twice' ? 2 : 1) + (i < shock ? 1 : 0));
   cards.forEach((c, i) => {
     if (c.t !== 'copy') { kinds.push(c.t); base.push(c.v); return; }
     const k = i ? kinds[i - 1] : null;
@@ -321,20 +324,19 @@ export function reading(cards, mods = [], power = 0) {
   const worth = cards.map((c, i) => {
     const k = kinds[i];
     if (!k) return 0;
-    if (k === 'amp') { power += base[i]; return base[i]; }
+    if (k === 'amp') { power += base[i] * times[i]; return base[i] * times[i]; }
     let v = base[i] + (i === 0 && has('first') ? 2 : 0) + (c.s === 'named' ? NAMED_BONUS : 0);
-    const times = c.s === 'twice' ? 2 : 1;
-    if (k === 'gear') { bonus += v * times; waiting.push(i); return v * times; }
+    if (k === 'gear') { bonus += v * times[i]; waiting.push(i); return v * times[i]; }
     v += bonus;
     waiting = [];                       // the boosts before this card have found their card
     if (!has('fuse')) bonus = 0;
     if (c.s === 'link') bonus += LINK_BONUS;
     if (STRIKES.has(k)) v += power + (has('boost') ? 1 : 0);
     if (k === 'heal' && has('thermos')) v += 2;
-    return v * times;
+    return v * times[i];
   });
   const shield = (has('ground') ? 1 : 0) + worth.reduce((a, v, i) => a + (kinds[i] === 'def' ? v : 0), 0);
-  kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield * (cards[i].s === 'twice' ? 2 : 1); });
+  kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield * times[i]; });
   for (const i of waiting) idle[i] = true;
   return { kinds, worth, power, idle };
 }
@@ -345,10 +347,11 @@ export function reading(cards, mods = [], power = 0) {
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]
+ * @param {number} [shock]
  * @returns {number[]}
  */
-export function effective(cards, mods = [], power = 0) {
-  return reading(cards, mods, power).worth;
+export function effective(cards, mods = [], power = 0, shock = 0) {
+  return reading(cards, mods, power, shock).worth;
 }
 
 /**
@@ -359,10 +362,11 @@ export function effective(cards, mods = [], power = 0) {
  * @param {Card[]} cards
  * @param {string[]} [mods]
  * @param {number} [power]
+ * @param {number} [shock]  how many of the first cards work once more (see shockOf)
  */
-export function tally(cards, mods = [], power = 0) {
+export function tally(cards, mods = [], power = 0, shock = 0) {
   const has = id => mods.includes(id);
-  const read = reading(cards, mods, power);
+  const read = reading(cards, mods, power, shock);
   const r = { atk: 0, pierce: 0, def: has('ground') ? 1 : 0, heal: has('kettle') ? 1 : 0, drain: 0, counter: 0,
               extra: 0, mirror: has('mirror'), power: read.power, breach: false, dodge: false, self: 0, jam: 0, talons: 0 };
   read.kinds.forEach((k, i) => {
@@ -473,6 +477,13 @@ export function discardsPerShift(mods, perks) { return BASE_DISCARDS + (mods.inc
 export function maxHp(mods, perks)            { return BASE_HP + (mods.includes('nerves') ? 6 : 0) + 3 * lvl(perks, 'tough'); }
 export function reprimandLimit(perks)         { return BASE_REPRIMANDS + lvl(perks, 'union'); }
 export function startTalons(perks)            { return 2 * lvl(perks, 'blat'); }
+
+/**
+ * «Ударник»: how many cards of the turn work once more. It is the first turn of a shift that has a card in
+ * it — `fresh` is true until then — and SHOCK_CARDS of its cards, from the left: the first card you play.
+ * @param {boolean} fresh  no card of yours has been played in this shift yet
+ */
+export function shockOf(perks, fresh) { return fresh && lvl(perks, 'shock') ? SHOCK_CARDS : 0; }
 
 /** Coupons for a won duel: more if you kept your nerves. */
 export function talonsFor(hpLeft, mods = []) { return 3 + Math.floor(hpLeft / 5) + (mods.includes('bonus') ? 2 : 0); }
@@ -628,6 +639,36 @@ export function prizeCards(stage, deck = [], perks = {}, rnd = Math.random) {
   return shuffle(cards, rnd);
 }
 
+/**
+ * «Глаз-алмаз»: which of the cards a beaten program has dropped lie face up — EYE_SHOWN of them, any, a gold
+ * one or a rare one as likely as the plainest. None without the award.
+ * @param {Card[]} cards
+ * @returns {number[]}  their places among `cards`
+ */
+export function prizeShown(cards, perks, rnd = Math.random) {
+  return lvl(perks, 'eye') ? shuffle(cards.map((_, i) => i), rnd).slice(0, EYE_SHOWN).sort() : [];
+}
+
+/**
+ * «Личный штамп»: SEAL_CHOICES cards of the deck, each with a stamp it could carry — the one you pick keeps
+ * it for the quarter. The stamps are different, and so are the kinds of the cards where the deck has enough
+ * of them; of a kind it is the strongest card without a mark.
+ * @param {Card[]} deck
+ * @returns {{ card: Card, stamp: string }[]}  `card` is the card of the deck itself
+ */
+export function sealChoices(deck, rnd = Math.random) {
+  const out = [];
+  for (const s of shuffle(Object.keys(STAMPS).filter(k => !STAMPS[k].gold), rnd)) {
+    if (out.length >= SEAL_CHOICES) break;
+    const fit = deck.filter(c => !c.s && stampable(c.t, s) && !out.some(o => o.card === c));
+    const fresh = fit.filter(c => !out.some(o => o.card.t === c.t)), from = fresh.length ? fresh : fit;
+    if (!from.length) continue;
+    const kinds = [...new Set(from.map(c => c.t))], k = kinds[Math.floor(rnd() * kinds.length)];
+    out.push({ card: from.filter(c => c.t === k).reduce((a, c) => (c.v > a.v ? c : a)), stamp: s });
+  }
+  return out;
+}
+
 /** A card's price goes by its number; the kinds whose number is small by nature are priced apart, a rare one costs what it costs, and a stamp — or the gold — is paid for on top. */
 export const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
                             : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0))
@@ -639,6 +680,7 @@ const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
  * are of the kinds that are open by now (see kindsOpen); late in the quarter one of them may be a rare one,
  * if the deck has room for it, and from the second shift on a card may be a stamped one. Now and then the
  * first of them is a gold card from under the counter, if the deck has none.
+ * With the award «свой человек» there is always a stamped card among them, and everything costs STORE_OFF less.
  * @param {number} [stage]  the number of the shift just won
  * @param {Card[]} [deck]
  * @returns {({ kind: 'card', card: Card, price: number } | { kind: 'mod', mod: object, price: number })[]}
@@ -662,11 +704,30 @@ export function shopOffers(ownedMods, perks, stage = SHIFTS, deck = [], rnd = Ma
   }
   const mod = shuffle(MODS.filter(m => !ownedMods.includes(m.id) && (!m.needs || ownedMods.includes(m.needs))), rnd)[0];
   offers.push(mod && ownedMods.length < MOD_SLOTS ? { kind: 'mod', mod, price: mod.price } : card());
+  // «свой человек»: if no card on the shelf has a stamp, the last plain one that can take a stamp gets one —
+  // from the first visit on. If none of them can (carbon paper, a rare card), a card that can comes in
+  // place of one: of the carbon paper rather than of the rare card, and never of the gold one.
+  if (lvl(perks, 'store') && !offers.some(o => o.kind === 'card' && o.card.s && !isGold(o.card))) {
+    const takes = t => Object.keys(fitting(t, false)).length > 0, plain = offers.filter(x => x.kind === 'card' && !x.card.s);
+    let o = plain.filter(x => takes(x.card.t)).pop();
+    if (!o && plain.length) {
+      const fit = {};
+      for (const k of Object.keys(pool)) if (takes(k)) fit[k] = pool[k];
+      const t = weighted(fit, rnd);
+      o = plain.filter(x => !isRare(x.card)).pop() ?? plain.pop();
+      o.card = { t, v: valueOf(t, rnd) };
+    }
+    if (o) { o.card = stamped(o.card, 1, rnd); o.price = cardPrice(o.card); }
+  }
+  if (lvl(perks, 'store')) for (const o of offers) o.price = Math.max(1, o.price - STORE_OFF);     // …and all of it is cheaper
   return offers;
 }
 
-/** What swapping the goods costs: one coupon, and one more for every swap already made in this visit. */
-export function rerollPrice(done) { return 1 + done; }
+/**
+ * What swapping the goods costs: one coupon, and one more for every swap already made in this visit. With
+ * «свой человек» the first swap of a visit is free, and each one after it a coupon cheaper than it would be.
+ */
+export function rerollPrice(done, perks) { return Math.max(0, 1 + done - lvl(perks, 'store')); }
 
 /** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams, overclocks and rare cards are small by nature, carbon paper has no number at all: they stay. */
 export function weakest(deck) {
@@ -689,6 +750,49 @@ export const PERKS = [
 ];
 
 export function perkPrice(perk, perks) { return perk.base + lvl(perks, perk.id); }
+
+/**
+ * Грамоты — awards. Dear, each is got once and for good, but only AWARD_SLOTS of those you hold go with you
+ * into a quarter: which ones, you say in the personnel office before you walk in.
+ *   eye   — «глаз-алмаз»: EYE_SHOWN of the three cards a beaten program drops lie face up (see prizeShown)
+ *   seal  — «личный штамп»: before the first shift one of SEAL_CHOICES cards of your deck gets a stamp — you pick which (see sealChoices)
+ *   store — «свой человек»: the supply manager's cards and modules are STORE_OFF cheaper, there is always a
+ *           stamped card among them, and he swaps his goods a coupon cheaper — the first time for nothing
+ *   shock — «ударник»: the first card you play in a shift works twice (see shockOf)
+ * What one of them is worth, on the model of Rules' two players (a first-night one and one who tries every
+ * play; with no award they pass a quarter in 24 % and 55 % of the tries): the eye 27/61 %, the stamp 34/64 %,
+ * the friend in supply 43/69 %, the shock worker 47/72 %. Much less or much more did not do: with one card
+ * face up the eye gave nothing, and so did the friend without his discount; a shock worker whose whole
+ * first turn works twice passed three quarters in four. The perks are no weaker — two levels of «закалка»
+ * make it 58/80 % — and they have to be: the second quarter is passed in 3 % and 16 % with nothing at all.
+ */
+export const AWARDS = [
+  { id: 'eye',   price: 6,  color: [0.10, 0.42, 0.48] },
+  { id: 'seal',  price: 8,  color: [0.32, 0.12, 0.48] },
+  { id: 'store', price: 10, color: [0.45, 0.35, 0.08] },
+  { id: 'shock', price: 12, color: [0.62, 0.10, 0.06] },
+];
+export const AWARD_SLOTS  = 2;
+export const EYE_SHOWN    = 2;
+export const SEAL_CHOICES = 3;
+export const STORE_OFF    = 1;
+export const SHOCK_CARDS  = 1;
+/** The number an award's description has in it. */
+export const awardBonus = id => ({ eye: EYE_SHOWN, seal: SEAL_CHOICES, store: STORE_OFF })[id];
+
+/**
+ * What you carry into a quarter from the personnel office: the perks and, each as a level of one, the
+ * awards taken along — the first AWARD_SLOTS of `worn` that you do hold. The rules read both the same way.
+ * @param {Record<string, number>} [perks]
+ * @param {string[]} [held]  the awards you have
+ * @param {string[]} [worn]  the ones you said you take along
+ * @returns {Record<string, number>}
+ */
+export function carried(perks = {}, held = [], worn = []) {
+  const out = { ...perks };
+  for (const id of worn.filter(id => held.includes(id) && AWARDS.some(a => a.id === id)).slice(0, AWARD_SLOTS)) out[id] = 1;
+  return out;
+}
 
 /** Seniority for a finished run: a point per shift won, more for passing the commission. */
 export function seniorityFor(wins, passed, quarter) {

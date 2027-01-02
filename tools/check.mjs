@@ -25,12 +25,13 @@ import {
   STAMPS, LINK_BONUS, NAMED_BONUS, TABLE, STAMP_PRICE, stampBonus, stampable, mayPlay, stackOf, served, playsPerTurn,
   isGold, goldCount, GOLD_LIMIT, GOLD_PRICE, ACCEPT_AT, ETERNAL_GROWTH, gildable, gilded, stamped, comesBack, accepted, stillPlayed,
   shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
+  AWARDS, AWARD_SLOTS, EYE_SHOWN, SEAL_CHOICES, STORE_OFF, SHOCK_CARDS, awardBonus, carried, shockOf, prizeShown, sealChoices, rerollPrice, cardPrice, perkPrice,
 } from '../src/game/Rules.js';
 import { LOOKS, lookOf } from '../src/game/Looks.js';
 import { ICON, cardGeom, handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } from '../src/game/CardMesh.js';
 import { CARD_ART } from '../src/game/CardArt.js';
 import { Tip, tipOf, wrap, WRAP, slipWrap } from '../src/gfx/Tip.js';
-import { perkSlip, PERK_SLIP, PERK_STUB, ROW_Y, ROW_H } from '../src/scenes/YardScene.js';
+import { perkSlip, PERK_SLIP, PERK_STUB, ROW_Y, ROW_H, awardSlip, awardState, AWARD_SLIP, AWARD_STUB, AWARD_ROW_Y, AWARD_ROW_H } from '../src/scenes/YardScene.js';
 import { PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_STUB, LINE_MAX, stampTip } from '../src/scenes/RoomScene.js';
 import { FontRu } from '../src/gfx/FontRu.js';
 import { W as SCREEN_W, H as SCREEN_H } from '../src/gfx/Renderer.js';
@@ -55,6 +56,7 @@ for (const text of Object.values(code)) for (const m of text.matchAll(/'(prop\.[
 for (const id of Object.keys(TYPES)) { keys.add('type.' + id); keys.add('text.' + id); }
 for (const m of MODS)  { keys.add('mod.' + m.id); keys.add(`mod.${m.id}.desc`); }
 for (const p of PERKS) { keys.add('perk.' + p.id); keys.add(`perk.${p.id}.desc`); }
+for (const a of AWARDS) { keys.add('award.' + a.id); keys.add(`award.${a.id}.desc`); }
 for (const s of Object.keys(STAMPS)) { keys.add('stamp.' + s); keys.add(`stamp.${s}.text`); }
 for (const k of keys) if (!k.endsWith('.')) { ok(k in ru, `ru has no "${k}"`); ok(k in en, `en has no "${k}"`); }
 for (const k of Object.keys(ru)) ok(k in en, `en lacks "${k}"`);
@@ -68,7 +70,7 @@ const saidFits = (name, what, line) => {
   const lines = wrap(line, LINE_MAX);
   ok(lines.length <= SAID && lines.every(l => l.length <= LINE_MAX), `${name} ${what}: "${line}" takes ${lines.length} lines of the screen`);
 };
-const ON_SLIP = /^perk\.[a-z]+\.desc$|^perks\.(about|now|nowMax)$/;          // the slip in the personnel office: tested with the perks below
+const ON_SLIP = /^perk\.[a-z]+\.desc$|^perks\.(about|now|nowMax)$|^award\.[a-z]+\.desc$|^awards\.about$/;   // the slip in the personnel office: tested with the perks and the awards below
 const tagFits = (name, k, line) => {
   const tip = tipOf(line.replace(/\{\d\}/g, '12')), lines = wrap(tip.text ?? '');
   ok(lines.every(l => l.length <= WRAP), `${name} "${k}": a word too long for a tag (${lines})`);
@@ -569,6 +571,59 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     }
     ok(stampable('atk', 'eternal') && !stampable('def', 'eternal') && !stampable('heal', 'eternal'), 'the everlasting card is printed on the wrong kinds');
     ok(!isGold(weakest([sc('atk', 1, 'twice'), c('atk', 3), c('def', 4)])), 'a bot writes off its gold card');
+
+    // ── the awards: what goes with you, and what each of them does ──
+    const ids = AWARDS.map(a => a.id);
+    ok(AWARDS.length >= 4 && AWARD_SLOTS < AWARDS.length && new Set(ids).size === ids.length, 'the awards are too few to choose among, or two of them are one');
+    ok(!ids.some(id => PERKS.some(p => p.id === id)), 'an award goes by the name of a perk: the rules read both from one record');
+    // dear: the cheapest costs no less than the first level of the dearest perk
+    ok(AWARDS.every(a => a.price >= Math.max(...PERKS.map(p => perkPrice(p, {})))), 'an award costs less than a perk');
+    same(carried({ tough: 2 }, ['eye', 'shock', 'seal'], ['seal', 'eye', 'shock']), { tough: 2, seal: 1, eye: 1 }, 'three awards named, two places');
+    same(carried({ tough: 2 }, ['eye'], ['shock', 'eye', 'medal']), { tough: 2, eye: 1 }, 'an award you do not hold, and one there is not');
+    same(carried({}, [], []), {}, 'nothing held');
+    // «ударник»: the first card of the shift once more — whatever it is, with all it took, and only while the shift is fresh
+    const shock = { shock: 1 };
+    ok(shockOf(shock, true) === SHOCK_CARDS && SHOCK_CARDS === 1 && shockOf(shock, false) === 0 && shockOf({}, true) === 0, 'the shock worker works at the wrong time');
+    same(effective([c('atk', 6), c('atk', 5)], [], 0, 1), [12, 5], 'a strike first in the shift');
+    same(effective([c('gear', 3), c('atk', 5)], [], 0, 1), [6, 11], 'a boost first in the shift');
+    same(effective([sc('atk', 6, 'twice'), c('def', 4)], [], 0, 1), [18, 4], 'a gold strike in duplicate first in the shift');
+    same(effective([sc('atk', 4, 'named'), c('atk', 5)], ['first', 'boost'], 2, 1), [2 * (4 + 2 + NAMED_BONUS + 2 + 1), 5 + 2 + 1], 'a named strike first, with modules and overclock');
+    same([tally([c('amp', 2), c('atk', 5)], [], 0, 1).power, tally([c('amp', 2), c('atk', 5)], [], 0, 1).atk], [4, 9], 'an overclock card first in the shift');
+    same(effective([c('def', 3), c('ram', 2)], [], 0, 1), [6, 8], 'a ram after the shield that was played first');
+    same(effective([c('ram', 2), c('def', 3)], [], 0, 1), [10, 3], 'a ram played first');
+    same(effective([c('copy', 0), c('atk', 5)], [], 0, 1), [0, 5], 'carbon paper first: twice nothing');
+    same(effective([c('atk', 6), c('atk', 5)], [], 0, 0), [6, 5], 'no shock worker');
+    // «свой человек»: cheaper, a stamped card always, the first swap for nothing
+    same([0, 1, 2].map(n => rerollPrice(n, { store: 1 })), [0, 1, 2], 'swaps with a friend in supply');
+    same([0, 1, 2].map(n => rerollPrice(n, {})), [1, 2, 3], 'swaps without');
+    for (let stage = 1; stage < SHIFTS; stage++) for (let k = 0; k < 150; k++) {
+      const deck = starterDeck({}), shelf = shopOffers([], { store: 1 }, stage, deck), cards = shelf.filter(o => o.kind === 'card');
+      ok(cards.some(o => o.card.s && !isGold(o.card)), `stage ${stage}: a friend in supply, and no stamped card on the shelf: ${cards.map(o => o.card.t + (o.card.s ?? '')).join(' ')}`);
+      for (const o of cards) ok(o.price === Math.max(1, cardPrice(o.card) - STORE_OFF), `stage ${stage}: a friend's ${o.card.t} ${o.card.v} ${o.card.s ?? ''} costs ${o.price}`);
+      for (const o of shelf.filter(o => o.kind === 'mod')) ok(o.price === Math.max(1, o.mod.price - STORE_OFF), `a friend's module "${o.mod.id}" costs ${o.price}`);
+      ok(shelf.every(o => o.price >= 1), 'a friend gives something away');
+      ok(shopOffers([], {}, 1, deck).every(o => o.kind !== 'card' || !o.card.s), 'a stamped card after the first shift, and no friend in supply');
+    }
+    // «глаз-алмаз»: some of the prize face up, never all of it
+    ok(EYE_SHOWN >= 1 && EYE_SHOWN < PRIZES, `${EYE_SHOWN} of ${PRIZES} prize cards lie face up: none, or nothing is left to chance`);
+    const seenAt = new Set();
+    for (let k = 0; k < 200; k++) {
+      const prize = prizeCards(4, starterDeck({})), open = prizeShown(prize, { eye: 1 });
+      ok(open.length === EYE_SHOWN && new Set(open).size === EYE_SHOWN && open.every(i => i >= 0 && i < prize.length), `the sharp eye sees the cards ${open}`);
+      open.forEach(i => seenAt.add(i));
+      ok(prizeShown(prize, {}).length === 0, 'a card lies face up, and no sharp eye');
+    }
+    ok(seenAt.size === PRIZES, 'a place on the tray where a card never lies face up');
+    // «личный штамп»: three cards of the deck, three stamps, three kinds — each the strongest of its kind
+    for (let k = 0; k < 300; k++) {
+      const deck = starterDeck(k % 2 ? { skill: 2 } : {}), ch = sealChoices(deck);
+      ok(ch.length === SEAL_CHOICES, `${ch.length} cards to stamp`);
+      ok(ch.every(o => deck.includes(o.card) && !o.card.s && !STAMPS[o.stamp].gold && stampable(o.card.t, o.stamp)), `a card to stamp is not of the deck, or cannot carry "${ch.map(o => o.stamp)}"`);
+      ok(new Set(ch.map(o => o.stamp)).size === ch.length && new Set(ch.map(o => o.card.t)).size === ch.length, `two of a stamp or of a kind: ${ch.map(o => o.card.t + '.' + o.stamp)}`);
+      ok(ch.every(o => o.card.v === Math.max(...deck.filter(x => x.t === o.card.t).map(x => x.v))), `not the strongest of its kind: ${ch.map(o => o.card.t + o.card.v)}`);
+    }
+    same(sealChoices([sc('atk', 5, 'rush'), c('copy', 0)]).length, 0, 'cards to stamp in a deck that has none to take a stamp');
+    ok(sealChoices([c('atk', 5), c('atk', 4)]).length === 2, 'a deck of one kind: two cards of it are offered, not one');
   }
   console.log(`stamped prizes per 100 cards, by shift: ${[...Array(SHIFTS - 1).keys()].map(i => Math.round((stampAt[i + 1] ?? 0) / 18)).join(' ')}`);
   for (let stage = 3; stage < SHIFTS; stage++) ok((rareAt[stage] ?? 0) > (rareAt[stage - 1] ?? 0) * 0.8, `rare prizes do not get likelier towards stage ${stage}`);
@@ -653,10 +708,12 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
         ok(onKey(word, price) <= ASK_STUB.w - 8, `${lang}: "${word}" with its price does not fit the key under the slip`);
       }
       // the other stubs: the prize, the deck, the two under a write-off (see RoomScene: #scrapButtons), the office
-      for (const [word, w, price] of [[t('prize.take'), PRIZE_STUB.w], [t('deck.close'), DECK_STUB.w], [t('key.scrap'), 142, SCRAP_PRICE], [t('scrap.cancel'), 80], [t('key.perk'), PERK_STUB.w, 999]]) {
+      for (const [word, w, price] of [[t('prize.take'), PRIZE_STUB.w], [t('deck.close'), DECK_STUB.w], [t('key.scrap'), 142, SCRAP_PRICE], [t('scrap.cancel'), 80], [t('key.perk'), PERK_STUB.w, 999],
+                                        [t('key.perk'), AWARD_STUB.w, 99], [t('key.take'), AWARD_STUB.w], [t('key.leave'), AWARD_STUB.w]]) {
         ok(onKey(word, price) <= w - 8, `${lang}: "${word}" does not fit a key ${w} px wide in the heavy face`);
       }
       for (const [text, w] of [[t('menu.play'), 168], [t('menu.perks'), 168], [t('menu.settings'), 168], [t('menu.back'), 168],
+                               [t('menu.perks'), 106], [t('menu.awards'), 106], [t('menu.back'), 106],      // the two pages of the personnel office: two keys side by side
                                [t('settings.lang', 'РУССКИЙ'), 212], [t('settings.lang', 'ENGLISH'), 212], [t('settings.sound', t('settings.off')), 212],
                                [t('settings.reset'), 212], [t('settings.resetSure'), 212]]) {
         ok(onKey(text) <= w - 8, `${lang}: "${text}" does not fit a key of the menu ${w} px wide in the heavy face`);
@@ -679,6 +736,29 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     ok(tough.includes(String(maxHp([], { tough: 1 }))) && tough.includes(String(maxHp([], { tough: 2 }))), `${lang}: the slip does not say what the reserve is and what it would be: ${tough}`);
     // a finger has a stub to press, so its slip says nothing of a press — unless there is nothing to be had
     ok(perkSlip(PERKS[0], {}, 99, true).foot === undefined && perkSlip(PERKS[0], {}, 0, true).foot && perkSlip(PERKS[0], {}, 99, false).foot, `${lang}: the foot of a perk's slip is not what the pointer needs`);
+    // the awards have the same slip on a page of their own: not held, on file, taken along, with the places full; rich or poor, mouse or finger
+    ok(AWARD_SLIP.w === PERK_SLIP.w && AWARD_SLIP.h === PERK_SLIP.h, 'the slip of the awards is not the slip of the perks: it is measured as one');
+    for (const a of AWARDS) {
+      const others = AWARDS.filter(x => x !== a).map(x => x.id);
+      for (const [held, worn] of [[[], []], [[a.id], []], [[a.id], [a.id]], [[a.id, ...others], others.slice(0, AWARD_SLOTS)]]) for (const purse of [0, 99]) for (const touch of [false, true]) {
+        const slip = awardSlip(a, held, worn, purse, touch), st = awardState(a, held, worn, purse);
+        slipFits(slip, `the award "${a.id}" (${st.verb}${st.can ? '' : ', to no avail'})`);
+        ok(st.can && touch ? slip.foot === undefined : !!slip.foot, `${lang}: the foot of the award "${a.id}" (${st.verb}) is not what the pointer needs: ${slip.foot}`);
+      }
+      const n = awardBonus(a.id);
+      ok(n === undefined || awardSlip(a, [], [], 99).text.includes(String(n)), `${lang}: the slip of the award "${a.id}" does not name its number, ${n}`);
+      ok((a.id in { eye: 1, seal: 1, store: 1 }) === (n !== undefined), `the award "${a.id}" has a number it does not say, or says one it has not`);
+    }
+    for (const how of ['perks.hover', 'perks.touch']) slipFits({ title: t('awards.aboutTitle'), text: t('awards.about', AWARD_SLOTS), foot: t(how) }, 'the page of the awards');
+    ok(FontRu.measure(t('awards.title')) + 8 + FontRu.measure(t('perks.seniority', 999)) <= SCREEN_W - 8 - 16, `${lang}: "${t('awards.title')}" runs into the seniority beside it`);
+    ok(FontRu.measure(t('awards.slots', AWARD_SLOTS, AWARD_SLOTS)) + 8 + AWARD_SLOTS * 11 <= SCREEN_W - 8 - 16, `${lang}: "${t('awards.slots', 2, 2)}" runs into its lamps`);
+    for (const a of AWARDS) for (const state of [t('awards.worn'), t('awards.kept'), '99']) {
+      ok(9 + FontRu.measure(t('award.' + a.id)) + 8 + FontRu.measure(state) + 6 <= AWARD_SLIP.w, `${lang}: the row of the award "${a.id}" does not hold its name and "${state}"`);
+    }
+    saidFits(lang, 'the prize with the sharp eye', t('say.prizeEye', EYE_SHOWN));
+    // the slip beside the card held up is narrow: what stands under its perforation is one short line
+    for (const foot of [t('foot.have', 99), t('foot.new'), t('foot.seal')]) ok(FontRu.measure(foot) <= PRIZE_SLIP.w - 12, `${lang}: "${foot}" is too long for the bottom of the slip beside a card`);
+    for (const s of Object.keys(STAMPS).filter(s => !STAMPS[s].gold)) saidFits(lang, `a card stamped "${s}" by hand`, t('say.sealOpen', `${t('type.heal')} 12 «${t('stamp.' + s)}»`));
     for (const key of Object.keys(ru).filter(k => k.startsWith('prog.'))) for (const tr of Object.keys(ru).filter(k => k.startsWith('trait.'))) {
       saidFits(lang, `«${t(key)}» with its trait`, t('status.trait', t(key), t(tr)));
     }
@@ -780,12 +860,14 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
 
   // paper over the picture: every slip and stub is on the screen, a stub is tall enough to press, and a slip
   // and the stub under it do not overlap
-  const papers = { PRIZE_SLIP, PRIZE_STUB, ASK_SLIP, ASK_STUB, DECK_STUB, PERK_SLIP, PERK_STUB };
+  const papers = { PRIZE_SLIP, PRIZE_STUB, ASK_SLIP, ASK_STUB, DECK_STUB, PERK_SLIP, PERK_STUB, AWARD_SLIP, AWARD_STUB };
   for (const [name, b] of Object.entries(papers)) {
     ok(b.x >= 0 && b.x + b.w + 2 <= SCREEN_W && b.y >= 12 && b.y + b.h + 2 <= SCREEN_H, `${name} hangs off the screen`);
     if (name.endsWith('STUB')) ok(b.h >= FINGER && b.w >= 2 * FINGER, `${name} is ${b.w}x${b.h} px: too small for a finger`);
   }
-  for (const [slip, stub] of [[PRIZE_SLIP, PRIZE_STUB], [ASK_SLIP, ASK_STUB], [PERK_SLIP, PERK_STUB]]) ok(slip.y + slip.h + 2 <= stub.y, 'a stub lies on the slip it belongs to');
+  for (const [slip, stub] of [[PRIZE_SLIP, PRIZE_STUB], [ASK_SLIP, ASK_STUB], [PERK_SLIP, PERK_STUB], [AWARD_SLIP, AWARD_STUB]]) ok(slip.y + slip.h + 2 <= stub.y, 'a stub lies on the slip it belongs to');
+  ok(AWARD_ROW_H >= FINGER && AWARD_ROW_Y >= 6 + 16 + 12 + 2 && AWARD_ROW_Y + AWARDS.length * AWARD_ROW_H <= AWARD_SLIP.y, `the rows of the awards are ${AWARD_ROW_H} px tall, or run into the line over them or the slip under them`);
+  ok(AWARD_STUB.y + AWARD_STUB.h + 6 <= SCREEN_H - 6 - 30 - 8, 'the stub of the awards lies on the way back');
   ok(ROW_H >= 22 && ROW_Y + PERKS.length * ROW_H <= PERK_SLIP.y, `the rows of the personnel office are ${ROW_H} px tall, or run into the slip`);
   ok(PERK_STUB.y + PERK_STUB.h + 6 <= SCREEN_H - 6 - 30 - 8, 'the stub of the personnel office lies on the way back');
   // the card you won is held up beside its slip, not under it
