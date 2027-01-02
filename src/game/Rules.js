@@ -7,7 +7,8 @@
  *
  * Three layers of growth:
  *   cards   — one of three face-down ones after every duel won, more from the supply manager; last for the run.
- *             Now and then one of them is stamped: the same card, with one more thing it does
+ *             Now and then one of them is stamped: the same card, with one more thing it does — and once
+ *             in a long while one is gold: a card no deck has two of
  *   modules — toggles on the console, last for the run
  *   perks   — bought with seniority in the personnel office, last forever (see Save.js)
  */
@@ -37,7 +38,8 @@
 /**
  * `v` is what the card is worth; `plus` is the part of it added on top of the printed number (the machine's
  * traits do that), so a card with v 6 and plus 2 is printed as 4 and shown as 4 +2. `s` is the stamp on it,
- * if it has one (see STAMPS). A card on the stack of a shift is a copy; `of` is the card of the deck it stands for.
+ * if it has one (see STAMPS) — or what makes it a gold card. A card on the stack of a shift is a copy; `of`
+ * is the card of the deck it stands for.
  * @typedef {{ t: CardType, v: number, plus?: number, hidden?: boolean, s?: Stamp, of?: Card }} Card
  */
 
@@ -79,20 +81,50 @@ const STRIKES = new Set(['atk', 'echo']);
  * that grows with every play). `w` is how often it turns up next to the others. `color` is the mark's own,
  * a bright one: it is printed on a corner of the card inked black, for every kind of card has a colour
  * already. Names are in src/i18n, the marks in CardArt.js.
- * @typedef {'rush'|'named'|'tenure'|'piece'|'link'} Stamp
+ *
+ * Gold cards are one step above: the same card again, printed on gold foil that catches the light, with a
+ * property no stamp comes near. It stands where a stamp would (a card is stamped or gold, never both), and
+ * a deck holds GOLD_LIMIT of them. They are found the way stamped cards are, far more seldom, and the
+ * supply manager keeps one under the counter now and then — for a price worth saving up for.
+ *   twice   — «в двух экземплярах»: it works twice
+ *   eternal — «вечная»: played, it goes back on top of the stack — it is in your hand again next turn,
+ *             and ETERNAL_GROWTH stronger, until the shift ends. It is printed on strikes alone: a shield
+ *             that comes back every turn and grows is a wall nothing gets over (the model: three quarters
+ *             passed in five with one from the start), and a strike that only comes back is worth nothing —
+ *             it keeps a better card out of the hand
+ *   plan    — «пятилетка»: a turn it is part of takes as many cards as the table has places
+ *   accept  — «акт приёмки»: if the machine is left with ACCEPT_AT of reserve or less after a turn it was
+ *             played in, the shift is won
+ * What one of them is worth, on a model of two players (a first-night one and one who tries every play)
+ * who pass a quarter in 22 % and 53 % of the tries: with a strike of 5 made gold from the first shift on it
+ * is about 41/70 % for «в двух экземплярах», 49/65 % for «вечная», 50/77 % for «пятилетка» and 33/67 % for
+ * «акт приёмки» — the strongest stamp, «срочно», gives 35/67 %. Found as they are found (a deck that passes
+ * a quarter has one in four cases out of ten), they move the whole game by three points: 25 % and 56 %.
+ * @typedef {'rush'|'named'|'tenure'|'piece'|'link'|'twice'|'eternal'|'plan'|'accept'} Stamp
  */
+/** The mark of a gold card is pale: gold on gold foil would be lost. */
+const GILT = [1.00, 0.93, 0.68];
 export const STAMPS = {
-  rush:   { color: [0.95, 0.16, 0.10], w: 2 },
-  named:  { color: [0.28, 0.55, 1.00], w: 3, not: ['amp'] },
-  tenure: { color: [0.25, 0.85, 0.32], w: 3, not: ['amp'] },
-  piece:  { color: [1.00, 0.68, 0.10], w: 3 },
-  link:   { color: [0.80, 0.42, 1.00], w: 3, not: ['gear', 'amp'] },
+  rush:    { color: [0.95, 0.16, 0.10], w: 2 },
+  named:   { color: [0.28, 0.55, 1.00], w: 3, not: ['amp'] },
+  tenure:  { color: [0.25, 0.85, 0.32], w: 3, not: ['amp'] },
+  piece:   { color: [1.00, 0.68, 0.10], w: 3 },
+  link:    { color: [0.80, 0.42, 1.00], w: 3, not: ['gear', 'amp'] },
+  twice:   { color: GILT, gold: true, w: 3, not: ['amp'] },
+  eternal: { color: GILT, gold: true, w: 3, not: ['def', 'heal', 'gear', 'amp'] },
+  plan:    { color: GILT, gold: true, w: 2 },
+  accept:  { color: GILT, gold: true, w: 2 },
 };
 export const LINK_BONUS = 2, NAMED_BONUS = 2;
+export const GOLD_LIMIT = 1;            // gold cards a deck may hold
+export const ACCEPT_AT  = 8;            // the reserve an «акт приёмки» writes the machine off at
+export const ETERNAL_GROWTH = 2;       // what a «вечная» gains every time it is played, until the shift ends
 /** The number a stamp's wording carries, if it has one. */
-export const stampBonus = s => ({ link: LINK_BONUS, named: NAMED_BONUS })[s];
+export const stampBonus = s => ({ link: LINK_BONUS, named: NAMED_BONUS, plan: TABLE, accept: ACCEPT_AT, eternal: ETERNAL_GROWTH })[s];
 /** Whether a card of kind `t` may carry the stamp `s`: rare cards and carbon paper take none. */
 export const stampable = (t, s) => !TYPES[t].rare && !TYPES[t].blank && !STAMPS[s].not?.includes(t);
+export const isGold = card => !!STAMPS[card.s]?.gold;
+export const goldCount = deck => deck.filter(isGold).length;
 
 export const HAND_SIZE       = 5;
 export const BASE_PLAYS      = 2;
@@ -266,7 +298,8 @@ export function printed(card) { return card.v - (card.plus ?? 0); }
  * `power` by exactly its number, and strikes after it (this turn and every later one, echoes included) get that much.
  * A ram adds the whole turn's shield, wherever the shields stand in the order.
  * A card stamped «связка» hands LINK_BONUS on to the card after it, the way a boost would — and does its own work too;
- * one stamped «именная» is worth NAMED_BONUS more wherever it stands.
+ * one stamped «именная» is worth NAMED_BONUS more wherever it stands. A gold card «в двух экземплярах» works
+ * twice: whatever it comes to, with every bonus it took, counts double (a ram's share of the shield too).
  * `idle` marks the cards that do nothing where they stand: carbon paper with nothing to its left, and a
  * boost with no card after it to take it.
  * @param {Card[]} cards
@@ -290,17 +323,18 @@ export function reading(cards, mods = [], power = 0) {
     if (!k) return 0;
     if (k === 'amp') { power += base[i]; return base[i]; }
     let v = base[i] + (i === 0 && has('first') ? 2 : 0) + (c.s === 'named' ? NAMED_BONUS : 0);
-    if (k === 'gear') { bonus += v; waiting.push(i); return v; }
+    const times = c.s === 'twice' ? 2 : 1;
+    if (k === 'gear') { bonus += v * times; waiting.push(i); return v * times; }
     v += bonus;
     waiting = [];                       // the boosts before this card have found their card
     if (!has('fuse')) bonus = 0;
     if (c.s === 'link') bonus += LINK_BONUS;
     if (STRIKES.has(k)) v += power + (has('boost') ? 1 : 0);
     if (k === 'heal' && has('thermos')) v += 2;
-    return v;
+    return v * times;
   });
   const shield = (has('ground') ? 1 : 0) + worth.reduce((a, v, i) => a + (kinds[i] === 'def' ? v : 0), 0);
-  kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield; });
+  kinds.forEach((k, i) => { if (k === 'ram') worth[i] += shield * (cards[i].s === 'twice' ? 2 : 1); });
   for (const i of waiting) idle[i] = true;
   return { kinds, worth, power, idle };
 }
@@ -410,13 +444,30 @@ const lvl = (perks, id) => perks?.[id] ?? 0;
 export function playsPerTurn(mods)            { return BASE_PLAYS + (mods.includes('hand3') ? 1 : 0) + (mods.includes('hand4') ? 1 : 0); }
 /**
  * Whether `card` may go down next to the cards already `laid`: a card stamped «срочно» takes none of the
- * plays of a turn, but the table has TABLE places and no more.
+ * plays of a turn, and a turn the gold «пятилетка» is part of takes a card for every place — but the table
+ * has TABLE places and no more.
  * @param {Card} card
  * @param {Card[]} laid
  */
 export function mayPlay(card, laid, mods) {
-  return laid.length < TABLE && (card.s === 'rush' || laid.filter(c => c.s !== 'rush').length < playsPerTurn(mods));
+  const plays = card.s === 'plan' || laid.some(c => c.s === 'plan') ? TABLE : playsPerTurn(mods);
+  return laid.length < TABLE && (card.s === 'rush' || laid.filter(c => c.s !== 'rush').length < plays);
 }
+/** The cards of `laid` that may still lie there, in order: what is left of a turn once a card has been taken back from it. */
+export function stillPlayed(laid, mods) {
+  const keep = [];
+  for (const c of laid) if (mayPlay(c, keep, mods)) keep.push(c);
+  return keep;
+}
+/** Whether a card, once played, goes back on top of the stack instead of out of the shift: an echo does, and the gold «вечная». */
+export const comesBack = card => !!TYPES[card.t].returns || card.s === 'eternal';
+/**
+ * Whether the turn in which `played` went down ends the shift by an «акт приёмки»: the machine is still
+ * standing, on ACCEPT_AT of reserve or less, and the gold card was among them.
+ * @param {Card[]} played
+ * @param {number} foeHp  the machine's reserve once the turn is counted
+ */
+export const accepted = (played, foeHp) => foeHp > 0 && foeHp <= ACCEPT_AT && played.some(c => c.s === 'accept');
 export function handSize(enemy)               { return HAND_SIZE - (enemy.trait === 'cut' ? 1 : 0); }
 export function discardsPerShift(mods, perks) { return BASE_DISCARDS + (mods.includes('discard') ? 2 : 0) + lvl(perks, 'pack'); }
 export function maxHp(mods, perks)            { return BASE_HP + (mods.includes('nerves') ? 6 : 0) + 3 * lvl(perks, 'tough'); }
@@ -468,12 +519,13 @@ export function stackOf(deck, rnd = Math.random) {
 
 /**
  * The cards just played that are stamped «выслуга» grow by one — on the stack and in the deck, so for good.
+ * The gold «вечная» grows too, by ETERNAL_GROWTH, but only on the stack: it is back to its number when the next shift begins.
  * @param {Card[]} played
  * @returns {Card[]} the ones that grew
  */
 export function served(played) {
-  const grown = played.filter(c => c.s === 'tenure');
-  for (const c of grown) { c.v++; if (c.of) c.of.v++; }
+  const grown = played.filter(c => c.s === 'tenure' || c.s === 'eternal');
+  for (const c of grown) { if (c.s === 'eternal') c.v += ETERNAL_GROWTH; else { c.v++; if (c.of) c.of.v++; } }
   return grown;
 }
 
@@ -510,13 +562,33 @@ function valueOf(t, rnd, top = 1) {
  */
 const STAMP_FROM = 2, STAMP_ODDS = [0, 0, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4], STAMP_SHOP_ODDS = 0.3;
 export const STAMP_PRICE = 2;
+/** The stamps (or, with `gold`, the gold properties) that go on a card of kind `t`, with their weights. */
+function fitting(t, gold) {
+  const fit = {};
+  for (const s of Object.keys(STAMPS)) if (!STAMPS[s].gold === !gold && stampable(t, s)) fit[s] = STAMPS[s].w;
+  return fit;
+}
 /** The card as it is, or — with the chance `odds` — the same card with a stamp that goes on its kind. A card that has a stamp keeps it. */
 export function stamped(card, odds, rnd = Math.random) {
   if (card.s || !(rnd() < odds)) return card;
-  const fit = {};
-  for (const s of Object.keys(STAMPS)) if (stampable(card.t, s)) fit[s] = STAMPS[s].w;
+  const fit = fitting(card.t, false);
   return Object.keys(fit).length ? { ...card, s: weighted(fit, rnd) } : card;
 }
+/** Whether a card of this kind can be a gold one at all: a rare card and carbon paper cannot. */
+export const gildable = card => Object.keys(fitting(card.t, true)).length > 0;
+/** The same card as a gold one, with a property that goes on its kind; a stamp it had is gone. */
+export function gilded(card, rnd = Math.random) {
+  const fit = fitting(card.t, true);
+  return Object.keys(fit).length ? { ...card, s: weighted(fit, rnd) } : card;
+}
+/**
+ * Gold cards, while the deck has room for one. By stage: the chance that one of the three cards a beaten
+ * program drops is gold; from GOLD_SHOP_FROM on the supply manager has one under the counter with
+ * GOLD_SHOP_ODDS, GOLD_PRICE dearer than the same card on plain paper.
+ */
+const GOLD_ODDS = [0, 0, 0.08, 0.12, 0.16, 0.20, 0.24, 0.28];
+const GOLD_SHOP_FROM = 3, GOLD_SHOP_ODDS = 0.25;
+export const GOLD_PRICE = 8;
 
 /** By stage: the chance that one of the three cards a beaten program drops is a rare one. */
 const RARE_ODDS = [0, 0, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75];
@@ -548,18 +620,25 @@ export function prizeCards(stage, deck = [], perks = {}, rnd = Math.random) {
     kinds[Math.floor(rnd() * kinds.length)] = from[Math.floor(rnd() * from.length)];
   }
   const top = 0.3 + 0.5 * Math.min(1, stage / (SHIFTS - 1));
-  return shuffle(kinds.map(t => stamped({ t, v: valueOf(t, rnd, TYPES[t].rare ? 1 : top) }, STAMP_ODDS[stage] ?? 0, rnd)), rnd);
+  const cards = kinds.map(t => stamped({ t, v: valueOf(t, rnd, TYPES[t].rare ? 1 : top) }, STAMP_ODDS[stage] ?? 0, rnd));
+  if (goldCount(deck) < GOLD_LIMIT && rnd() < (GOLD_ODDS[stage] ?? 0)) {
+    const fit = cards.filter(gildable);
+    if (fit.length) { const c = fit[Math.floor(rnd() * fit.length)]; cards[cards.indexOf(c)] = gilded(c, rnd); }
+  }
+  return shuffle(cards, rnd);
 }
 
-/** A card's price goes by its number; the kinds whose number is small by nature are priced apart, a rare one costs what it costs, and a stamp is paid for on top. */
-const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
-                     : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0)) + (c.s ? STAMP_PRICE : 0);
+/** A card's price goes by its number; the kinds whose number is small by nature are priced apart, a rare one costs what it costs, and a stamp — or the gold — is paid for on top. */
+export const cardPrice = c => (TYPES[c.t].rare ? RARE_PRICE : c.t === 'amp' ? 2 + c.v : c.t === 'ram' || c.t === 'copy' ? 3
+                            : (c.v <= 5 ? 2 : c.v <= 7 ? 3 : 4) + (c.t === 'pierce' || c.t === 'drain' ? 1 : 0))
+                            + (isGold(c) ? GOLD_PRICE : c.s ? STAMP_PRICE : 0);
 const SHOP_WEIGHT = { atk: 4, def: 3, heal: 2, amp: 1 };
 
 /**
  * Three things on the supply manager's shelf: two strong cards and, if any is left, one module. The cards
  * are of the kinds that are open by now (see kindsOpen); late in the quarter one of them may be a rare one,
- * if the deck has room for it, and from the second shift on a card may be a stamped one.
+ * if the deck has room for it, and from the second shift on a card may be a stamped one. Now and then the
+ * first of them is a gold card from under the counter, if the deck has none.
  * @param {number} [stage]  the number of the shift just won
  * @param {Card[]} [deck]
  * @returns {({ kind: 'card', card: Card, price: number } | { kind: 'mod', mod: object, price: number })[]}
@@ -576,6 +655,11 @@ export function shopOffers(ownedMods, perks, stage = SHIFTS, deck = [], rnd = Ma
   if (stage >= RARE_SHOP_FROM && rareCount(deck) < RARE_LIMIT && rnd() < RARE_SHOP_ODDS) {
     offers[1] = offer(RARES[Math.floor(rnd() * RARES.length)]);
   }
+  if (stage >= GOLD_SHOP_FROM && goldCount(deck) < GOLD_LIMIT && rnd() < GOLD_SHOP_ODDS) {
+    const kinds = Object.keys(pool).filter(k => gildable({ t: k })), own = {};
+    for (const k of kinds) own[k] = pool[k];
+    if (kinds.length) { const t = weighted(own, rnd), c = gilded({ t, v: valueOf(t, rnd) }, rnd); offers[0] = { kind: 'card', card: c, price: cardPrice(c) }; }
+  }
   const mod = shuffle(MODS.filter(m => !ownedMods.includes(m.id) && (!m.needs || ownedMods.includes(m.needs))), rnd)[0];
   offers.push(mod && ownedMods.length < MOD_SLOTS ? { kind: 'mod', mod, price: mod.price } : card());
   return offers;
@@ -586,7 +670,7 @@ export function rerollPrice(done) { return 1 + done; }
 
 /** The weakest card of a deck — what a bot writes off (you pick yours by hand). Rams, overclocks and rare cards are small by nature, carbon paper has no number at all: they stay. */
 export function weakest(deck) {
-  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp' && !TYPES[c.t].blank && !isRare(c));
+  const plain = deck.filter(c => c.t !== 'ram' && c.t !== 'amp' && !TYPES[c.t].blank && !isRare(c) && !isGold(c));
   return (plain.length ? plain : deck).reduce((a, c) => (c.v < a.v ? c : a));
 }
 

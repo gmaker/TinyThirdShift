@@ -105,6 +105,40 @@ const FRAMES = {
     h.tap(h.px(h.s3.nodesWith('offer_').filter(n => n.visible)[0].t), 0.6);
     h.shot('stamps_shop_ask');
   },
+  /**
+   * Gold cards: a hand of them with the gleam half way across, a finger kept on one, four cards down by the
+   * «пятилетка», the deck spread out; a gold prize held up with its slip, a gold card on the supply manager's
+   * shelf and its slip. `SHEEN` in the environment is the moment of the gleam, in seconds (0.7 and over: none).
+   */
+  gold() {
+    const still = g => Object.defineProperty(g.s3, 'time', { get: () => Number(process.env.SHEEN ?? 0.35), set() {} });
+    // six cards, five in the hand: the «пятилетка» is always among them
+    const g = open(RoomScene, { deck: process.env.DECK || 'heal5.plan,atk6.twice,pierce4.eternal' });
+    g.step(3.5);
+    still(g);
+    g.shot('gold');
+    g.press(g.onCard(g.held()[0], 7.5, 4));
+    g.shot('gold_tag');
+    g.away();
+    g.step(0.3);
+    // every card of the hand is tapped, twice over: the ones turned away before the plan was down go down after it
+    for (let pass = 0; pass < 2; pass++) for (const n of g.held()) if (g.placed().length < 4 && g.held().includes(n)) g.tap(g.onCard(n, 7.5, 4));
+    g.shot('gold_played');
+    g.away();
+    g.tap(g.at('deck'), 1.2);
+    g.shot('gold_deck');
+    const p = open(RoomScene, { prize: true, shift: 5, gold: true });
+    p.step(2.5);
+    still(p);
+    p.tap(p.onCard(p.prizes()[1]), 2.2);
+    p.shot('gold_prize');
+    const h = open(RoomScene, { shop: true, shift: 5, gold: true });
+    h.step(3);
+    still(h);
+    h.shot('gold_shop');
+    h.tap(h.px(h.s3.nodesWith('offer_').filter(n => n.visible)[0].t), 0.6);
+    h.shot('gold_shop_ask');
+  },
   /** The table as a turn begins. */
   table() {
     const g = open(RoomScene);

@@ -36,6 +36,11 @@ export const ru = {
   'stamp.tenure': 'ВЫСЛУГА',  'stamp.tenure.text': '+1 НАВСЕГДА ЗА КАЖДЫЙ РОЗЫГРЫШ',
   'stamp.piece': 'СДЕЛЬНАЯ',  'stamp.piece.text': '+1 ТАЛОН ЗА РОЗЫГРЫШ',
   'stamp.link': 'СВЯЗКА',     'stamp.link.text': 'КАРТА ПОСЛЕ НЕЕ +{0}',
+  // золотые карты: такая в колоде одна
+  'stamp.twice': 'В ДВУХ ЭКЗЕМПЛЯРАХ', 'stamp.twice.text': 'СРАБАТЫВАЕТ ДВАЖДЫ',
+  'stamp.eternal': 'ВЕЧНАЯ',           'stamp.eternal.text': 'ВСЮ СМЕНУ ВОЗВРАЩАЕТСЯ НА {0} СИЛЬНЕЕ',
+  'stamp.plan': 'ПЯТИЛЕТКА',           'stamp.plan.text': 'С НЕЙ В ХОД ИДУТ {0} КАРТЫ',
+  'stamp.accept': 'АКТ ПРИЕМКИ',       'stamp.accept.text': 'ЗАПАС ЭВМ {0} ИЛИ МЕНЬШЕ: СМЕНА ВАША',
 
   // программы ЭВМ и их особенности
   'prog.ledger': 'УЧЕТ', 'prog.audit': 'КОНТРОЛЬ', 'prog.crunch': 'АВРАЛ', 'prog.service': 'ПРОФИЛАКТИКА',
@@ -96,7 +101,7 @@ export const ru = {
   'status.trait': '«{0}»: {1}',
   'note.shield': '+{0} ЩИТ', 'note.heal': '+{0} ЛЕЧ', 'note.combo': '+{0} СЕРИЯ', 'note.mirror': '+{0} ОТРАЖ',
   'note.amp': '+{0} РАЗГОН', 'note.breach': 'ЩИТ СНЯТ', 'note.dodge': 'ЭВМ МИМО', 'note.self': '-{0} ВАМ',
-  'note.talons': '+{0} ТАЛОН', 'note.full': 'ЗАПАС ПОЛОН', 'note.tenure': 'ВЫСЛУГА +1',
+  'note.talons': '+{0} ТАЛОН', 'note.full': 'ЗАПАС ПОЛОН', 'note.tenure': 'ВЫСЛУГА +1', 'note.accept': 'АКТ ПОДПИСАН', 'note.eternal': 'ВЕЧНАЯ +{0}',
   // слово на карте, когда она сработала: что она внесла в счет хода
   'fire.hit': 'УДАР {0}', 'fire.pierce': 'ПРОБОЙ {0}', 'fire.shield': 'ЩИТ {0}', 'fire.heal': 'ЛЕЧЕНИЕ +{0}',
   'fire.gear': 'ДАЛЬШЕ +{0}', 'fire.amp': 'РАЗГОН +{0}', 'fire.counter': 'ОТДАЧА {0}', 'fire.jam': 'ПОМЕХИ -{0}',
@@ -116,6 +121,7 @@ export const ru = {
   'say.prizeOpen': 'ВАША КАРТА: {0}. ДВЕ ДРУГИЕ - НЕ ВАШИ.',
   'say.prizeRare': 'НЕУЧТЕННАЯ КАРТА: {0}. ОНА ВАША.',
   'say.prizeStamp': 'КАРТА СО ШТАМПОМ: {0}. ОНА ВАША.',
+  'say.prizeGold': 'ЗОЛОТАЯ КАРТА: {0}. ОНА ВАША.',
   'say.prizeTaken': 'В КОЛОДУ: {0}.',
   'prize.take': 'В КОЛОДУ',
   'say.deck': 'ВАША КОЛОДА: {0} КАРТ.',
@@ -142,6 +148,7 @@ export const ru = {
 
   // завхоз
   'shop.open': 'ЗАВХОЗ: ЧТО БЕРЕМ? СТРЕЛКА - ИДТИ ДАЛЬШЕ.',
+  'shop.gold': 'ЗАВХОЗ: ЕСТЬ КОЕ-ЧТО ИЗ-ПОД ПРИЛАВКА.',
   'shop.noTalons': 'НЕ ХВАТАЕТ ТАЛОНОВ: НУЖНО {0}.',
   'shop.purse': 'ВАШИ ТАЛОНЫ: {0}', 'shop.poor': 'НУЖНО ТАЛОНОВ: {0}. У ВАС: {1}',
   'shop.tagMod': 'МОДУЛЬ {0}', 'shop.tagScrap': 'СПИСАТЬ {0}',

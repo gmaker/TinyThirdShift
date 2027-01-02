@@ -7,7 +7,7 @@ import { FontRu } from './FontRu.js';
  * A tag is a slip of the same stock the cards are printed on, with a corner cut off like a punch card's:
  * a strip in the colour of the thing with its name (and its number, if it has one), a line or two of what
  * it does, and under a perforation — what a press will do. A rare card's tag is black in a gold frame, as
- * the card is. It hangs beside the thing it is about and points at it with a notch.
+ * the card is; a gold card's is gold paper. It hangs beside the thing it is about and points at it with a notch.
  *
  * A stub is what is pressed. It is not paper: it is a key of the console, with its word in the heavy face.
  * A label is a scrap of it with a number: a price tag, or what you have to pay with.
@@ -18,6 +18,7 @@ import { FontRu } from './FontRu.js';
  * @property {string|number} [num]  right end of the strip
  * @property {number[]} [color] the strip, sRGB 0..255; slate if not given
  * @property {boolean} [rare]   black stock, gold frame
+ * @property {boolean} [gold]   gold paper
  * @property {string} [text]    wrapped to WRAP characters a line; a line feed starts a new one
  * @property {{ name: string, text: string, mark: string[], color: number[] }} [stamp]  the stamp on a card:
  *           under the text, its mark as it is on the card (rows of a 5×5 picture in `color`, on black),
@@ -29,6 +30,8 @@ const PAPER = [226, 212, 174], INK = [44, 36, 32], FADED = [124, 106, 84], EDGE 
 const SLATE = [66, 72, 86];
 const STOCK = [20, 21, 28], GOLD = [224, 172, 64], PALE = [178, 182, 192], DIM = [118, 110, 92];
 const STAMP = [176, 52, 44], PEN = [44, 56, 128], LIT = [248, 238, 208], WORN = [168, 158, 134];
+/** A gold card's tag: the foil, its dark rim, and what is written faded on it. */
+const FOIL = [238, 200, 104], FOIL_EDGE = [92, 62, 14], FOIL_FADED = [134, 98, 34];
 
 const TICKET = [226, 176, 64];
 /** How far a key's cap stands above its foot. */
@@ -96,7 +99,8 @@ export const slipWrap = w => Math.floor((w - PAD * 2 - 2) / 6);
  * the lines, and at the bottom, under a perforation, the foot. `a` is how opaque all of it is.
  */
 function paint(renderer, tip, x, y, w, h, lines, num, a = 255, notes = []) {
-  const paper = tip.rare ? STOCK : PAPER, edge = tip.rare ? GOLD : EDGE, ink = tip.rare ? PALE : INK;
+  const paper = tip.rare ? STOCK : tip.gold ? FOIL : PAPER, edge = tip.rare ? GOLD : tip.gold ? FOIL_EDGE : EDGE, ink = tip.rare ? PALE : INK;
+  const faded = tip.rare ? DIM : tip.gold ? FOIL_FADED : FADED;
   const px = (xx, yy, c, alpha = a) => renderer.setPixel(xx, yy, c[0], c[1], c[2], alpha);
   const type = (text, tx, ty, c) => FontRu.drawText({ setPixel: (xx, yy, r, g, b) => renderer.setPixel(xx, yy, r, g, b, a) }, text, tx, ty, ...c);
   const cut = j => Math.max(0, CUT - j);
@@ -126,8 +130,8 @@ function paint(renderer, tip, x, y, w, h, lines, num, a = 255, notes = []) {
   }
   if (tip.foot) {
     const fy = y + h - 13;
-    for (let i = 2; i < w - 2; i += 3) px(x + i, fy, tip.rare ? GOLD : FADED);       // the perforation
-    type(tip.foot, x + PAD + 1, fy + 3, tip.rare ? DIM : FADED);
+    for (let i = 2; i < w - 2; i += 3) px(x + i, fy, tip.rare ? GOLD : faded);       // the perforation
+    type(tip.foot, x + PAD + 1, fy + 3, faded);
   }
   return { paper, edge, strip };
 }

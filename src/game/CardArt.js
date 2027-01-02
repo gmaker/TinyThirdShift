@@ -12,7 +12,10 @@
  *
  * `stamps` are the 5×5 marks of the stamps a card may carry (see STAMPS in Rules.js), printed in the
  * stamp's colour on a corner of the card inked black: ! urgent, a star for a named card, an arrow up for
- * one that grows, a coin for one that pays, an arrow to the right for one that hands its bonus on.
+ * one that grows, a coin for one that pays, an arrow to the right for one that hands its bonus on. The last
+ * four are the marks of the gold cards, pale on black: two bars for the one that works twice (never a digit: the
+ * mark stands right beside the card's number), an arrow turning back for the one that returns, steps going
+ * up for the plan, a tick for the act of acceptance.
  *
  * art/build_room.py reads the block between the two markers to draw its preview samples —
  * keep that block valid JSON.
@@ -229,7 +232,11 @@ export const CARD_ART = /*json*/{
     "named":  ["..#..", "#####", ".###.", ".#.#.", "#...#"],
     "tenure": ["..#..", ".###.", "#.#.#", "..#..", "..#.."],
     "piece":  [".###.", "#...#", "#.#.#", "#...#", ".###."],
-    "link":   ["..#..", "...#.", "#####", "...#.", "..#.."]
+    "link":   ["..#..", "...#.", "#####", "...#.", "..#.."],
+    "twice":   ["##.##", "##.##", "##.##", "##.##", "##.##"],
+    "eternal": ["..#..", ".##..", "#####", ".##.#", "..#.#"],
+    "plan":    ["....#", "...##", "..###", ".####", "#####"],
+    "accept":  ["....#", "...##", "#.##.", "###..", ".#..."]
   },
   "digits": {
     "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111",

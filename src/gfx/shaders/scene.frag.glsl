@@ -20,11 +20,13 @@ uniform vec3  u_glow;        // additive (hover highlight)
 uniform float u_useOvr;      // 1 = replace vertex colour/emission with the two below
 uniform vec3  u_ovrCol;
 uniform vec3  u_ovrEmit;
+uniform float u_sheenGain;   // how much brighter a gleam makes what it runs over (0 = the node has none)
 
 in vec3 v_wpos;
 in vec3 v_nrm;
 in vec3 v_col;
 in vec3 v_emit;
+in float v_sheen;
 out vec4 fragColor;
 
 const float BAYER[16] = float[16](
@@ -55,7 +57,11 @@ void main() {
     lit += u_lcol[i] * att * max(dot(n, L), 0.0);
   }
 
-  vec3 c = albedo * lit + emit + u_glow;
+  vec3 c = albedo * lit + emit;
+  // gold foil catching the light: a broad band with a thin one after it, both hard-edged. It multiplies,
+  // so ink stays ink and only what has a colour flares
+  c *= 1.0 + u_sheenGain * (step(abs(v_sheen), 1.0) + 0.6 * step(abs(v_sheen + 2.4), 0.45));
+  c += u_glow;
 
   if (u_fog.a > 0.0) {
     float d = length(u_eye - v_wpos) * u_fog.a;

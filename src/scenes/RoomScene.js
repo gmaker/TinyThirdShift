@@ -15,6 +15,7 @@ import { LOOKS, lookOf } from '../game/Looks.js';
 import { t }           from '../i18n/I18n.js';
 import {
   HAND_SIZE, MOD_SLOTS, SHIFTS, MIN_DECK, SCRAP_PRICE, MOD_BY_ID, OVERLOAD_BACKFIRE, TABLE, STAMPS, STAMP_PRICE, stampBonus, stampable, stamped, mayPlay, stackOf, served,
+  isGold, gildable, gilded, cardPrice, stillPlayed, comesBack, accepted,
   doorChoices, programOf, starterDeck, startMods, startTalons, shuffle, enemyMove, tally, foeTally, jammed, resolve, mirrored, settle, effective, reading, printed, TYPES,
   playsPerTurn, handSize, discardsPerShift, maxHp, reprimandLimit, talonsFor, prizeCards, isRare, shopOffers, rerollPrice, seniorityFor,
 } from '../game/Rules.js';
@@ -128,12 +129,12 @@ const cardName = c => (TYPES[c.t].blank ? t('type.' + c.t) : `${t('type.' + c.t)
 export const stampTip = s => ({ name: t('stamp.' + s), text: t(`stamp.${s}.text`, stampBonus(s)), mark: CARD_ART.stamps[s], color: printColor(STAMPS[s].color) });
 /**
  * The tag of a card: its name and number on a strip of its colour, what it does — and what its stamp does,
- * if it has one — and `foot` under the perforation.
+ * if it has one — and `foot` under the perforation. A gold card's tag is gold paper, as the card is.
  * @returns {import('../gfx/Tip.js').TipData}
  */
 function cardTip(card, mats, foot) {
   const type = TYPES[card.t];
-  return { title: t('type.' + card.t), num: type.blank ? '' : card.v, rare: !!type.rare,
+  return { title: t('type.' + card.t), num: type.blank ? '' : card.v, rare: !!type.rare, gold: isGold(card),
            color: printColor(type.color ?? mats['suit_' + type.suit].color),
            text: t('text.' + card.t, card.v, OVERLOAD_BACKFIRE), foot,
            ...(card.s ? { stamp: stampTip(card.s) } : {}) };
@@ -354,6 +355,7 @@ export class RoomScene extends Scene {
 
   update(dt) {
     this.#time += dt;
+    this.#s3.time = this.#time;            // the gleam of a gold card goes by the room's clock
     const ptr = this.#ctx.pointer;
     if (this.#paper) {                     // the order is being read: the room breathes, but nothing moves on
       this.#paper.k = Math.min(1, this.#paper.k + dt * 4);
@@ -717,8 +719,12 @@ export class RoomScene extends Scene {
     });
   }
 
-  /** The places lit on the table: as many as you may play, and one more for every card stamped «срочно» you hold. */
+  /**
+   * The places lit on the table: as many as you may play, and one more for every card stamped «срочно» you
+   * hold; all of them while the gold «пятилетка» is in your hand or on the table.
+   */
   #places() {
+    if (this.#hand.some(c => c && c.card.s === 'plan')) return TABLE;
     return Math.min(TABLE, playsPerTurn(this.#run.mods) + this.#hand.filter(c => c && c.card.s === 'rush').length);
   }
 
@@ -737,22 +743,29 @@ export class RoomScene extends Scene {
   #toHand(c) {
     this.#program.splice(this.#program.indexOf(c), 1);
     this.#fx('card');
-    c.token++;                 // whatever flight it was on is over
-    c.held = true;
+    // the card that let the turn take more (the gold «пятилетка») takes the cards laid over the usual number back with it
+    const keep = stillPlayed(this.#program.map(p => p.card), this.#run.mods);
+    for (const p of [c, ...this.#program.filter(p => !keep.includes(p.card))]) {
+      p.token++;               // whatever flight it was on is over
+      p.held = true;
+    }
+    this.#program = this.#program.filter(p => keep.includes(p.card));
     this.#layoutProgram();
   }
 
   /**
    * The whole calculation of a turn if `cards` were played against the machine's move: both sides' totals,
    * the exchange and the reserves before and after. The forecast (`all` = false) leaves out a face-down
-   * card and is marked `blind`; the real exchange counts it.
+   * card and is marked `blind`; the real exchange counts it. `signed` is the gold «акт приёмки» at work:
+   * the machine would be left with next to nothing, so it is left with nothing.
    */
   #calc(cards, all) {
     const d = this.#duel;
     const theirs = d.move.map(m => m.card).filter(c => all || !c.hidden);
     const you = tally(cards, this.#run.mods, d.power), foe = foeTally(theirs, d.foe, you.jam), ex = resolve(you, foe);
-    return { you, foe, ex, foe0: d.foeHp, hp0: d.hp,
-             foe1: settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
+    const left = settle(d.foeHp, d.foeMax, ex.dmgFoe, ex.healFoe), act = accepted(cards, left);
+    return { you, foe, ex, foe0: d.foeHp, hp0: d.hp, signed: act,
+             foe1: act ? 0 : left, hp1: settle(d.hp, d.hpMax, ex.dmgYou, ex.healYou),
              blind: !all && d.move.some(m => m.card.hidden) };
   }
 
@@ -785,8 +798,8 @@ export class RoomScene extends Scene {
     // until the turn is counted
     mine.forEach((c, i) => {
       this.#hand[c.slot] = null;
-      // an echo goes back on top of the stack: it is the first card dealt next turn
-      (TYPES[c.card.t].returns ? d.draw : d.used).push(c.card);
+      // an echo — and the gold «вечная» — goes back on top of the stack: it is the first card dealt next turn
+      (comesBack(c.card) ? d.draw : d.used).push(c.card);
       const rest = this.#slotPose[i].t, kind = read.kinds[i], dud = read.idle[i] || (kind === 'counter' && !foeHits);
       this.#fire(() => c.node, rest, 0.15 + i * STEP, fireWord(dud ? null : kind, read.worth[i]),
                  b => { c.node.t = [rest[0], rest[1] + 0.025 * b, rest[2]]; });
@@ -821,8 +834,14 @@ export class RoomScene extends Scene {
       if (d.foeHp < foe0) { this.#faceTmp = 'hurt'; this.#faceT = 0.9; }
       if (d.hp < hp0)     this.#flash = 0.4;
       // a card stamped «выслуга» has served once more: from now on it is worth one more
-      mine.forEach((c, i) => { if (c.card.s === 'tenure') { const at = this.#slotPose[i].t; this.#pop(t('note.tenure'), [at[0], at[1] + 0.04, at[2]], GREEN); } });
+      // …and the gold «вечная» too, until the shift is over
+      mine.forEach((c, i) => {
+        const note = { tenure: 'note.tenure', eternal: 'note.eternal' }[c.card.s], at = this.#slotPose[i].t;
+        if (note) this.#pop(t(note, stampBonus(c.card.s)), [at[0], at[1] + 0.04, at[2]], GREEN);
+      });
       served(played);
+      // the gold «акт приёмки»: what was left of the machine is written off
+      if (out.signed) mine.forEach((c, i) => { if (c.card.s === 'accept') { const at = this.#slotPose[i].t; this.#pop(t('note.accept'), [at[0], at[1] + 0.04, at[2]], YELLOW); } });
       if (out.you.talons) {                              // a job on the side pays on the spot
         this.#run.talons += out.you.talons;
         this.#pop(signed(out.you.talons), null, YELLOW);
@@ -999,7 +1018,8 @@ export class RoomScene extends Scene {
    */
   #dealPrize() {
     const s3 = this.#s3, run = this.#run, S = [FOE_SCALE, FOE_SCALE, FOE_SCALE];
-    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks).map(c => (this.#ctx.debug.stamps ? stamped(c, 1) : c));
+    const dbg = this.#ctx.debug;
+    const cards = prizeCards(run.shift + 1, run.deck, this.#save.perks).map(c => (dbg.gold ? gilded(c) : dbg.stamps ? stamped(c, 1) : c));
     this.#phase   = 'busy';
     this.#opened  = null;
     this.#compute = 0.7;                                   // the dead box shudders as they come out
@@ -1050,14 +1070,14 @@ export class RoomScene extends Scene {
    * with the machine.
    */
   #openPrize(e) {
-    const rare = isRare(e.card), rest = this.#prize.filter(o => o !== e);
+    const rare = isRare(e.card), gold = isGold(e.card), rest = this.#prize.filter(o => o !== e);
     this.#phase  = 'busy';
     this.#prize  = rest;
     this.#opened = e;
     this.#say('', 0);
     this.#turnOver(e, 0, HAND_GLOW, 1, () => {
       const to = heldPose(this.#camConsole, PRIZE_HELD), n = e.node, from = { t: [...n.t], r: [...n.r], s: n.s[0] };
-      this.#fx(rare ? 'rare' : 'card');
+      this.#fx(rare || gold ? 'rare' : 'card');
       this.#tw.add(0.35, k => {
         const s = lerp(from.s, to.s[0], k);
         n.t = lerp3(from.t, to.t, k);
@@ -1069,7 +1089,7 @@ export class RoomScene extends Scene {
     rest.forEach((o, i) => this.#turnOver(o, 0.4 + i * 0.2, 0, MISSED_SHADE));
     this.#tw.after(0.4 + rest.length * 0.2 + 0.35, () => {
       this.#phase = 'taken';
-      this.#say(t(rare ? 'say.prizeRare' : e.card.s ? 'say.prizeStamp' : 'say.prizeOpen', cardName(e.card)), 1e9);
+      this.#say(t(gold ? 'say.prizeGold' : rare ? 'say.prizeRare' : e.card.s ? 'say.prizeStamp' : 'say.prizeOpen', cardName(e.card)), 1e9);
     });
   }
 
@@ -1111,8 +1131,13 @@ export class RoomScene extends Scene {
     this.#stock(1.35);
     this.#tw.after(1.8, () => {
       this.#phase = 'shop';
-      this.#say(t('shop.open'), 4, 'clerk');
+      this.#say(t(this.#goldOnShelf() ? 'shop.gold' : 'shop.open'), 4, 'clerk');
     });
+  }
+
+  /** Whether there is a gold card on the shelves: the supply manager says so himself. */
+  #goldOnShelf() {
+    return this.#offers.some(o => o.kind === 'card' && isGold(o.card));
   }
 
   /** The lamp over the hatch — its light, its shade and the strip under it — and the light on its shelves go on and off together. */
@@ -1131,6 +1156,10 @@ export class RoomScene extends Scene {
     const run = this.#run;
     const goods = [...shopOffers(run.mods, this.#save.perks, run.shift + 1, run.deck), { kind: 'scrap', price: SCRAP_PRICE }];
     if (this.#ctx.debug.stamps) for (const o of goods) if (o.kind === 'card' && !o.card.s && (o.card = stamped(o.card, 1)).s) o.price += STAMP_PRICE;
+    if (this.#ctx.debug.gold) {            // a gold card on the shelf whatever the odds: the first card that can be one
+      const o = goods.find(x => x.kind === 'card' && gildable(x.card));
+      if (o) { o.card = gilded(o.card); o.price = cardPrice(o.card); }
+    }
     this.#offers = goods.map((offer, cell) => {
       const slot = this.#shelf[cell];
       let node;
@@ -1194,6 +1223,7 @@ export class RoomScene extends Scene {
     this.#rerolls++;
     this.#fx('button');
     this.#stock(0.1);
+    if (this.#goldOnShelf()) this.#say(t('shop.gold'), 4, 'clerk');
   }
 
   // ── Writing a card off: the whole deck in your hands, you pick one ───────

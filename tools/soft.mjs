@@ -25,17 +25,17 @@ export function softScreen(W, H) {
     const data = vao.vbuf.data, idx = vao.index.data;
     const vp = u.u_viewProj, m = u.u_model, nm = u.u_nrmMat;
     const tint = u.u_tint, glow = u.u_glow, ovr = u.u_useOvr > 0.5, oc = u.u_ovrCol, oe = u.u_ovrEmit;
-    const amb = u.u_ambient, fog = u.u_fog, eye = u.u_eye;
+    const amb = u.u_ambient, fog = u.u_fog, eye = u.u_eye, sheen = u.u_sheen ?? [0, 0, 0, 0], gain = u.u_sheenGain ?? 0;
     const lpos = u['u_lpos[0]'], lcol = u['u_lcol[0]'], ldir = u['u_ldir[0]'], lcin = u['u_lcin[0]'], nl = Math.min(MAXL, u.u_lcount);
 
     const vert = i => {
       const o = i * FLOATS, x = data[o], y = data[o + 1], z = data[o + 2];
       const wx = m[0] * x + m[4] * y + m[8] * z + m[12], wy = m[1] * x + m[5] * y + m[9] * z + m[13], wz = m[2] * x + m[6] * y + m[10] * z + m[14];
-      return { wx, wy, wz,
+      return { wx, wy, wz, sh: x * sheen[0] + y * sheen[1] + z * sheen[2] - sheen[3],
                cx: vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12], cy: vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13],
                cz: vp[2] * wx + vp[6] * wy + vp[10] * wz + vp[14], cw: vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15] };
     };
-    const mix = (a, b, k) => ({ wx: a.wx + (b.wx - a.wx) * k, wy: a.wy + (b.wy - a.wy) * k, wz: a.wz + (b.wz - a.wz) * k,
+    const mix = (a, b, k) => ({ wx: a.wx + (b.wx - a.wx) * k, wy: a.wy + (b.wy - a.wy) * k, wz: a.wz + (b.wz - a.wz) * k, sh: a.sh + (b.sh - a.sh) * k,
                                 cx: a.cx + (b.cx - a.cx) * k, cy: a.cy + (b.cy - a.cy) * k, cz: a.cz + (b.cz - a.cz) * k, cw: a.cw + (b.cw - a.cw) * k });
     const project = v => { v.iw = 1 / v.cw; v.x = (v.cx * v.iw * 0.5 + 0.5) * W; v.y = (0.5 - v.cy * v.iw * 0.5) * H; v.z = v.cz * v.iw; return v; };
 
@@ -48,7 +48,7 @@ export function softScreen(W, H) {
       nx = wnx / nlen; ny = wny / nlen; nz = wnz / nlen;
       const al = ovr ? oc : [data[o + 6], data[o + 7], data[o + 8]], em = ovr ? oe : [data[o + 9], data[o + 10], data[o + 11]];
       const ar = al[0] * tint[0], ag = al[1] * tint[1], ab = al[2] * tint[2];
-      const er = em[0] * tint[3] + glow[0], eg = em[1] * tint[3] + glow[1], eb = em[2] * tint[3] + glow[2];
+      const er = em[0] * tint[3], eg = em[1] * tint[3], eb = em[2] * tint[3];
 
       // clip against the near plane, then fan
       let poly = [vert(i0), vert(idx[t + 1]), vert(idx[t + 2])];
@@ -101,6 +101,11 @@ export function softScreen(W, H) {
               lr += lcol[i * 3] * k2; lg += lcol[i * 3 + 1] * k2; lb += lcol[i * 3 + 2] * k2;
             }
             let r = ar * lr + er, g = ag * lg + eg, bl = ab * lb + eb;
+            if (gain) {                                  // the gleam of gold foil, as the shader has it
+              const sh = (q0 * a.sh + q1 * b.sh + q2 * c.sh) / iw, k = 1 + gain * ((Math.abs(sh) <= 1 ? 1 : 0) + (Math.abs(sh + 2.4) <= 0.45 ? 0.6 : 0));
+              r *= k; g *= k; bl *= k;
+            }
+            r += glow[0]; g += glow[1]; bl += glow[2];
             if (fog[3] > 0) {
               const d = Math.hypot(eye[0] - wx, eye[1] - wy, eye[2] - wz) * fog[3], f = 1 - Math.exp(-d * d);
               r += (fog[0] - r) * f; g += (fog[1] - g) * f; bl += (fog[2] - bl) * f;

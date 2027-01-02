@@ -22,7 +22,15 @@ const LIGHT_K = 1 / (683 * Math.PI);
  * @property {number[]} tint        rgb × albedo, a × emission
  * @property {number[]} glow        additive colour
  * @property {{color:number[],emit:number[]}|null} override   replaces the baked material
+ * @property {Sheen|null} sheen     a gleam that runs across the node now and then; taken from the geometry it is made of
  * @property {number} pickPad       extra local-space margin around the bounds
+ */
+
+/**
+ * A gleam: a band of light that crosses a node, as on gold foil. `axis` is in the node's own space, scaled
+ * so that dot(point, axis) counts the units the band is measured in; the band goes from `from` to `to` in
+ * `sweep` seconds, once every `period`, and makes what it runs over `gain` times brighter on top of what it is.
+ * @typedef {{ axis: number[], from: number, to: number, sweep: number, period: number, gain: number }} Sheen
  */
 
 /** A glTF scene: static geometry baked into one buffer, plus individually drawn dynamic nodes. */
@@ -40,6 +48,7 @@ export class Scene3D {
       lpos: u('u_lpos[0]'), lcol: u('u_lcol[0]'), ldir: u('u_ldir[0]'), lcin: u('u_lcin[0]'), lcount: u('u_lcount'),
       ambient: u('u_ambient'), eye: u('u_eye'), fog: u('u_fog'),
       tint: u('u_tint'), glow: u('u_glow'), useOvr: u('u_useOvr'), ovrCol: u('u_ovrCol'), ovrEmit: u('u_ovrEmit'),
+      sheen: u('u_sheen'), sheenGain: u('u_sheenGain'),
     };
   }
 
@@ -60,6 +69,8 @@ export class Scene3D {
   fog = [0, 0, 0, 0];
   /** View-projection of the last draw() — use it to project points for overlay effects. */
   viewProj = mat4.create();
+  /** The scene's clock, in seconds: gleams go by it. Whoever owns the scene keeps it running. */
+  time = 0;
 
   #view = mat4.create();
   #proj = mat4.create();
@@ -239,6 +250,8 @@ export class Scene3D {
     gl.uniform4f(P.tint, 1, 1, 1, 1);
     gl.uniform3f(P.glow, 0, 0, 0);
     gl.uniform1f(P.useOvr, 0);
+    gl.uniform4f(P.sheen, 0, 0, 0, 0);
+    gl.uniform1f(P.sheenGain, 0);
     gl.bindVertexArray(this.#static.vao);
     gl.drawElements(gl.TRIANGLES, this.#static.count, gl.UNSIGNED_INT, 0);
     let calls = 1;
@@ -256,6 +269,9 @@ export class Scene3D {
       } else {
         gl.uniform1f(P.useOvr, 0);
       }
+      const sh = n.sheen, k = sh ? (this.time % sh.period) / sh.sweep : 1;     // k under 1: the gleam is on its way across
+      if (k < 1) gl.uniform4f(P.sheen, sh.axis[0], sh.axis[1], sh.axis[2], sh.from + (sh.to - sh.from) * k);
+      gl.uniform1f(P.sheenGain, k < 1 ? sh.gain : 0);
       gl.bindVertexArray(n.mesh.vao);
       gl.drawElements(gl.TRIANGLES, n.mesh.count, gl.UNSIGNED_INT, 0);
       calls++;
@@ -323,7 +339,7 @@ export class Scene3D {
     const n = {
       name, geom, parent, t: [...t], r: [...r], s: [...s],
       visible: true, shown: true, world: mat4.create(), aabb, mesh: null, dyn: false, own: false,
-      tint: [1, 1, 1, 1], glow: [0, 0, 0], override: null, pickPad: 0, camera: null,
+      tint: [1, 1, 1, 1], glow: [0, 0, 0], override: null, pickPad: 0, camera: null, sheen: geom?.sheen ?? null,
     };
     this.#byName.set(name, n);
     this.#order.push(n);

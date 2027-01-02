@@ -13,7 +13,9 @@ import { CARD_ART }    from './CardArt.js';
  *
  * A rare card is told from the others at a glance: black stock in a gold frame, gold number, picture drawn
  * light on dark. A stamped card is an ordinary one with its top right corner inked black and the stamp's
- * mark on it, in the stamp's own bright colour.
+ * mark on it, in the stamp's own bright colour. A gold card is printed on foil: gold stock in a bright rim,
+ * lighter towards the top and deeper towards the bottom, its mark in the same corner — and every now and
+ * then a gleam runs across it (see SHEEN), so it is the one card on the table that moves by itself.
  *
  * Local frame matches the markers exported in room.glb: the card lies in the XZ plane facing +Y with its
  * top edge towards -Z, so any pose taken from the scene (deck, reader, tray, slot) fits as is.
@@ -28,8 +30,15 @@ const WHITE = [0.86, 0.84, 0.76], GREY = [0.30, 0.32, 0.34], AMBER = [0.80, 0.36
 const BACK = [0.07, 0.10, 0.13];
 /** Rare cards: the black stock they are printed on, the gold of their frame and number, a grey that shows on black. */
 const STOCK = [0.03, 0.035, 0.05], GOLD = [0.80, 0.56, 0.12], PALE = [0.55, 0.58, 0.62];
+/** Gold cards: the foil they are printed on, its lighter top and deeper bottom, the bright rim round it. */
+const FOIL = [0.78, 0.52, 0.10], FOIL_TOP = [0.92, 0.70, 0.22], FOIL_LOW = [0.58, 0.36, 0.06], RIM = [1.0, 0.86, 0.40];
 /** A card that shines by itself shines like something under the table lamp: warm. */
 const WARM = [1.12, 0.86, 0.58];
+/**
+ * The gleam of a gold card: a slanted band that crosses the face from left to right, measured in face
+ * pixels, in `sweep` seconds once every `period` (see Sheen in Scene3D.js).
+ */
+export const SHEEN = { axis: [1 / U, 0, 0.45 / U], from: -14, to: 15, sweep: 0.7, period: 2.6, gain: 1.1 };
 
 /** The colours the letters of a picture stand for, for one kind of card; on a rare card's black stock ink would not show. */
 function palette(tone, ink, rare = false) {
@@ -47,9 +56,11 @@ function palette(tone, ink, rare = false) {
  * @returns {import('../gfx/Gltf.js').Geom}
  */
 export function cardGeom(card, mats, { emit = 0 } = {}) {
-  const type = TYPES[card.t], rare = !!type.rare;
-  const ink = mats.ink.color, paper = rare ? STOCK : mats.card.color, print = rare ? GOLD : ink;
-  const tone = type.color ?? mats['suit_' + type.suit].color;
+  const type = TYPES[card.t], rare = !!type.rare, gold = !rare && !!STAMPS[card.s]?.gold;
+  const ink = mats.ink.color, paper = rare ? STOCK : gold ? FOIL : mats.card.color, print = rare ? GOLD : ink;
+  const own = type.color ?? mats['suit_' + type.suit].color;
+  // on foil a colour too near the foil's own would be lost (a boost is yellow): such a kind is printed dark
+  const tone = gold && Math.hypot(...own.map((v, a) => v - FOIL[a])) < 0.25 ? own.map(v => v * 0.36) : own;
   const g = new GeomBuilder();
   /** Face pixels (x from the left edge, y down from the top) → glTF local. */
   const P = (x, y, lift) => [(x - 7.5) * U, lift, (y - 10.5) * U];
@@ -80,9 +91,13 @@ export function cardGeom(card, mats, { emit = 0 } = {}) {
     picture(CARD_ART.hidden, palette(tone, ink), 1.5, 5);
     return g.build();
   }
-  if (rare) sheet(0.4, GOLD, 0.00015);                   // …a gold frame inside it, if the card is a rare one…
-  sheet(rare ? 0.95 : 0.55, paper, 0.0003);              // …and the paper laid over that
-  rect(rare ? 0.95 : 0.55, 1.4, 1.6, 19.6, tone);        // the strip of its kind down the left edge
+  if (rare || gold) sheet(0.4, rare ? GOLD : RIM, 0.00015);   // …a gold frame inside it, if the card is a rare one or a gold one…
+  sheet(rare || gold ? 0.95 : 0.55, paper, 0.0003);      // …and the paper laid over that
+  if (gold) {                                            // foil is lighter where the light falls on it
+    rect(1.6, 1.4, 14.05, 6.5, FOIL_TOP, 0.00036);
+    rect(1.6, 15.5, 14.05, 19.6, FOIL_LOW, 0.00036);
+  }
+  rect(rare || gold ? 0.95 : 0.55, 1.4, 1.6, 19.6, tone);   // the strip of its kind down the left edge
   if (!rare) rect(2, 20, 14, 20.45, tone);
 
   const digits = type.blank ? '' : String(printed(card));     // carbon paper has no number: the tab runs the whole width
@@ -97,12 +112,14 @@ export function cardGeom(card, mats, { emit = 0 } = {}) {
   const corner = digits.length > 1 ? 9.55 : 9.05;
   if (!stamp || digits.length < 2) rect(2.25 + digits.length * 4, 1.5, rare ? 13.6 : stamp ? corner - 0.5 : 14, 2.4, tone);
   if (stamp) {
-    rect(corner, 0.55, 14.45, 7, ink, 0.00045);
+    rect(corner, gold ? 0.95 : 0.55, gold ? 14.05 : 14.45, 7, ink, 0.00045);
     picture(CARD_ART.stamps[stamp], { '#': STAMPS[stamp].color }, corner + 0.2, 1.45, null, 0.0006);
   }
-  if (!rare) picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * 0.42), 0.00045);   // its shadow lifts the picture off the paper
+  if (!rare) picture(ICON[card.t], null, 2.5, PICTURE_Y + 0.5, paper.map(v => v * (gold ? 0.3 : 0.42)), 0.00045);   // its shadow lifts the picture off the paper
   picture(ICON[card.t], palette(tone, ink, rare), 2, PICTURE_Y);
-  return g.build();
+  const geom = g.build();
+  if (gold) geom.sheen = SHEEN;
+  return geom;
 }
 
 // ── Layouts ──────────────────────────────────────────────────────────────────

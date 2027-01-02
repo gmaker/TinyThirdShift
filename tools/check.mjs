@@ -23,6 +23,7 @@ import { t, setLang } from '../src/i18n/I18n.js';
 import {
   MODS, PERKS, TYPES, SHIFTS, PRIZES, RARE_LIMIT, OVERLOAD_BACKFIRE, reading, tally, foeTally, jammed, resolve, effective, printed,
   STAMPS, LINK_BONUS, NAMED_BONUS, TABLE, STAMP_PRICE, stampBonus, stampable, mayPlay, stackOf, served, playsPerTurn,
+  isGold, goldCount, GOLD_LIMIT, GOLD_PRICE, ACCEPT_AT, ETERNAL_GROWTH, gildable, gilded, stamped, comesBack, accepted, stillPlayed,
   shopOffers, prizeCards, kindsOpen, isRare, rareCount, starterDeck, weakest, makeEnemies, maxHp, doorChoices, programOf, mirrored, DOORS,
 } from '../src/game/Rules.js';
 import { LOOKS, lookOf } from '../src/game/Looks.js';
@@ -292,6 +293,33 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     }
   }
   for (const a of stamps) for (const b of stamps) if (a < b) ok(CARD_ART.stamps[a].join() !== CARD_ART.stamps[b].join(), `stamps "${a}" and "${b}" share a mark`);
+  // gold cards: there are some, each is printed on foil — its colours are not the plain card's — and it is
+  // the only kind of card a gleam runs across; face down it is a card like any other
+  const golds = stamps.filter(s => STAMPS[s].gold);
+  ok(golds.length >= 4 && golds.length < stamps.length, 'gold cards are missing');
+  for (const s of stamps) for (const k of kinds.filter(k => stampable(k, s))) {
+    const card = { t: k, v: 7, s }, geom = cardGeom(card, mats);
+    ok(!!geom.sheen === !!STAMPS[s].gold, `a "${k}" marked "${s}": ${geom.sheen ? 'a gleam on a card that is not gold' : 'a gold card with no gleam'}`);
+    ok(!cardGeom({ ...card, hidden: true }, mats).sheen, `a "${k}" marked "${s}" gleams face down`);
+    ok(isGold(card) === !!STAMPS[s].gold, `isGold is wrong about "${s}"`);
+    if (STAMPS[s].gold) {
+      const plain = cardGeom({ t: k, v: 7, s: 'rush' }, mats), diff = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 0.05);
+      ok(geom.col.length !== plain.col.length || diff(geom.col, plain.col), `a gold "${k}" is printed in the colours of a stamped one`);
+    }
+  }
+  for (const k of kinds) {
+    ok(gildable({ t: k }) === (!TYPES[k].rare && !TYPES[k].blank), `"${k}": ${gildable({ t: k }) ? 'can' : 'cannot'} be a gold card`);
+    for (let n = 0; n < 40; n++) {
+      const g = gilded({ t: k, v: 5, s: 'rush' }), st = stamped({ t: k, v: 5 }, 1);
+      ok(gildable({ t: k }) ? isGold(g) && stampable(k, g.s) && g.v === 5 && g.t === k : g.s === 'rush', `gilding a "${k}" gave ${g.t} ${g.v} ${g.s}`);
+      ok(!isGold(st), `a "${k}" was stamped with gold (${st.s})`);
+    }
+  }
+  {
+    const sh = cardGeom({ t: 'atk', v: 5, s: golds[0] }, mats).sheen, far = Math.abs(sh.axis[0]) * CARD_W / 2 + Math.abs(sh.axis[2]) * CARD_H / 2;
+    ok(sh.from < -far && sh.to > far, `the gleam does not cross the whole card: it goes ${sh.from}..${sh.to}, the corners are at ±${far.toFixed(1)}`);
+    ok(sh.sweep > 0.3 && sh.sweep < sh.period / 2 && sh.gain > 0.4, 'the gleam is too quick to be seen, or never stops');
+  }
   const c = (t, v) => ({ t, v }), same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: got ${JSON.stringify(got)}`);
   same(reading([c('atk', 5), c('copy', 0)]).worth, [5, 5], 'carbon paper after a strike of 5 is a strike of 5');
   same(reading([c('def', 3), c('copy', 0)]).kinds, ['def', 'def'], 'carbon paper after a shield is a shield');
@@ -427,7 +455,8 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   }
   const range = k => (TYPES[k].blank ? [0, 0] : ({ gear: [2, 5], pierce: [3, 6], counter: [6, 9], ram: [2, 4], amp: [1, 2], crowbar: [3, 5],
                         smoke: [3, 5], overload: [9, 12], echo: [3, 5], jam: [2, 3], moonlight: [2, 3] })[k] ?? [5, 8]);
-  const seen = new Set(start.map(x => x.t)), first = {}, rareAt = {}, stampAt = {}, stampSeen = new Set();
+  const seen = new Set(start.map(x => x.t)), first = {}, rareAt = {}, stampAt = {}, stampSeen = new Set(), goldAt = {}, goldShop = {};
+  const gilt = [...start, { t: 'atk', v: 5, s: 'twice' }];
   for (let stage = 1; stage < SHIFTS; stage++) {
     const open = new Set(kindsOpen(stage, all));
     ok(kindsOpen(stage, {}).every(k => !TYPES[k].perk && !TYPES[k].rare), `stage ${stage}: a kind is open without its perk`);
@@ -440,12 +469,18 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       ok(rare.length <= 1, `stage ${stage}: ${rare.length} rare cards in one prize`);
       if (rare.length) rareAt[stage] = (rareAt[stage] ?? 0) + 1;
       ok(three.every(x => !x.s || stampable(x.t, x.s)), `stage ${stage}: a prize with a stamp that does not go on it (${three.map(x => x.t + ' ' + x.s)})`);
-      for (const x of three) if (x.s) { stampAt[stage] = (stampAt[stage] ?? 0) + 1; stampSeen.add(x.s); }
+      for (const x of three) if (x.s) { if (!isGold(x)) stampAt[stage] = (stampAt[stage] ?? 0) + 1; stampSeen.add(x.s); }
+      ok(three.filter(isGold).length <= GOLD_LIMIT, `stage ${stage}: ${three.filter(isGold).length} gold cards in one prize`);
+      if (three.some(isGold)) goldAt[stage] = (goldAt[stage] ?? 0) + 1;
       for (const x of three) { seen.add(x.t); first[x.t] ??= stage; }
-      for (const o of shopOffers([], all, stage, start)) {
+      const shelf = shopOffers([], all, stage, start);
+      ok(shelf.filter(o => o.kind === 'card' && isGold(o.card)).length <= GOLD_LIMIT, `stage ${stage}: more than one gold card on the shelf`);
+      for (const o of shelf) {
         if (o.kind !== 'card') continue;
         ok(isRare(o.card) ? stage >= 3 : open.has(o.card.t), `stage ${stage}: the shelf has a kind that is not open yet (${o.card.t})`);
-        ok(o.price >= 2 && o.price <= 8, `a ${o.card.t} ${o.card.v} costs ${o.price}`);
+        const above = isGold(o.card) ? GOLD_PRICE : 0;         // a gold card is something to save up for
+        ok(o.price >= 2 + above && o.price <= 8 + above, `a ${o.card.t} ${o.card.v} ${o.card.s ?? ''} costs ${o.price}`);
+        if (isGold(o.card)) { goldShop[stage] = (goldShop[stage] ?? 0) + 1; ok(stage >= 3 && o.price >= 10, `stage ${stage}: a gold card on the shelf for ${o.price}`); }
         ok(!o.card.s || (stage >= 2 && stampable(o.card.t, o.card.s)), `stage ${stage}: the shelf has a ${o.card.t} stamped ${o.card.s}`);
         if (o.card.s) stampSeen.add(o.card.s);
         seen.add(o.card.t);
@@ -458,6 +493,12 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       ok(!prizeCards(stage, full, all).some(isRare), `stage ${stage}: a rare prize for a deck that is full of them`);
       ok(!shopOffers([], all, stage, full).some(o => o.kind === 'card' && isRare(o.card)), `stage ${stage}: a rare card on the shelf for a deck that is full of them`);
     }
+    // and a deck that has its gold card is offered no other
+    ok(goldCount(gilt) === GOLD_LIMIT, 'the test deck has no gold card');
+    for (let k = 0; k < 300; k++) {
+      ok(!prizeCards(stage, gilt, all).some(isGold), `stage ${stage}: a gold prize for a deck that has its gold card`);
+      ok(!shopOffers([], all, stage, gilt).some(o => o.kind === 'card' && isGold(o.card)), `stage ${stage}: a gold card on the shelf for a deck that has one`);
+    }
     // a rare prize is one the deck does not hold yet, while there is such a kind
     const one = [...start, c(rares[0], 3)];
     for (let k = 0; k < 300; k++) ok(!prizeCards(stage, one, all).some(x => x.t === rares[0]), `stage ${stage}: a second ${rares[0]} while other rare kinds are left`);
@@ -465,6 +506,11 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
   for (const k of kinds) ok(seen.has(k), `card "${k}" never turns up in a deck, in a prize or on the shelf`);
   ok(!rareAt[1], 'a rare card after the very first shift');
   ok(!stampAt[1], 'a stamped card after the very first shift');
+  ok(!goldAt[1] && !goldShop[1] && !goldShop[2], 'a gold card too early in the quarter');
+  for (let stage = 2; stage < SHIFTS; stage++) {
+    ok(goldAt[stage] > 0 && goldAt[stage] < (stampAt[stage] ?? 0) / 2, `stage ${stage}: ${goldAt[stage] ?? 0} gold prizes in 600 against ${stampAt[stage] ?? 0} stamped cards: gold is not the rarer find`);
+    if (stage >= 3) ok(goldShop[stage] > 0, `stage ${stage}: never a gold card on the shelf`);
+  }
   for (let stage = 3; stage < SHIFTS; stage++) ok((stampAt[stage] ?? 0) > (stampAt[stage - 1] ?? 0) * 0.8, `stamped prizes do not get likelier towards stage ${stage}`);
   for (const s of Object.keys(STAMPS)) ok(stampSeen.has(s), `the stamp "${s}" never turns up in a prize or on the shelf`);
   {
@@ -492,6 +538,37 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
     const pile = stackOf(deck), old = pile.find(x => x.s === 'tenure'), other = pile.find(x => !x.s);
     same(served([old, other]).map(x => x.s), ['tenure'], 'tenure');
     ok(old.v === 6 && deck[deck.length - 1].v === 6 && other.v === other.of.v, 'a card that has served did not grow for good');
+    // what the gold cards do
+    same(effective([sc('atk', 5, 'twice')]), [10], 'a card in duplicate works twice');
+    same(effective([c('gear', 3), sc('atk', 5, 'twice'), c('atk', 4)]), [3, 16, 4], 'a card in duplicate doubles the boost it took');
+    same(effective([sc('gear', 3, 'twice'), c('atk', 5)]), [6, 11], 'a boost in duplicate hands on twice as much');
+    same(effective([c('def', 4), sc('ram', 3, 'twice')]), [4, 14], 'a ram in duplicate rams twice');
+    same(effective([sc('def', 4, 'twice'), c('ram', 3)]), [8, 11], 'a shield in duplicate is twice the shield for a ram');
+    same(effective([sc('atk', 5, 'twice'), c('copy', 0)]), [10, 5], 'carbon paper repeats the number printed on a card in duplicate');
+    ok(tally([sc('def', 5, 'twice')]).def === 10 && tally([sc('heal', 4, 'twice')], ['thermos']).heal === 12 && tally([sc('pierce', 3, 'twice')]).pierce === 6, 'a card in duplicate does not count twice in the sum of a turn');
+    for (const s of ['eternal', 'plan', 'accept']) same(effective([sc('atk', 5, s), c('atk', 4)]), [5, 4], `the gold "${s}" changes what cards are worth`);
+    ok(!stampable('amp', 'twice') && !stampable('amp', 'eternal'), 'an overclock that works twice, or every turn, runs away with the shift');
+    const plan = sc('heal', 5, 'plan');
+    ok(mayPlay(plan, plain, []) && mayPlay(c('def', 3), [...plain, plan], []) && mayPlay(c('def', 3), [plan, ...plain], []), 'the five-year plan does not let a turn take a card for every place');
+    ok(!mayPlay(c('def', 3), [plan, ...Array(TABLE - 1).fill(c('atk', 3))], []) && !mayPlay(plan, Array(TABLE).fill(c('atk', 3)), ['hand3', 'hand4']), `the five-year plan puts more than ${TABLE} cards on the table`);
+    same(stillPlayed([plan, ...Array(TABLE - 1).fill(c('atk', 3))], []).length, TABLE, 'a turn with the plan in it');
+    same(stillPlayed(Array(TABLE - 1).fill(c('atk', 3)), []).length, plays, 'the same turn once the plan is taken back');
+    same(stillPlayed([sc('atk', 3, 'rush'), ...plain, c('def', 2)], []).length, plays + 1, 'a turn with a rush card in it');
+    ok(comesBack(sc('atk', 5, 'eternal')) && comesBack(c('echo', 3)) && !comesBack(c('atk', 5)) && !comesBack(sc('atk', 5, 'twice')), 'the wrong cards go back on the stack');
+    const act = [c('atk', 3), sc('def', 5, 'accept')];
+    ok(accepted(act, ACCEPT_AT) && accepted(act, 1) && !accepted(act, ACCEPT_AT + 1) && !accepted(act, 0) && !accepted([c('atk', 3)], 1), 'the act of acceptance is signed at the wrong time');
+    // a gold card is in no deck before the third shift: there the act must still leave half the work to be done
+    ok(ACCEPT_AT <= makeEnemies(1)[2].hp / 2, 'the act of acceptance ends a shift before it has begun');
+    const gilt = [...starterDeck({}), sc('atk', 5, 'eternal')], heap = stackOf(gilt), ever = heap.find(x => x.s === 'eternal');
+    same(served([ever]).length, 1, 'cards that grew when the everlasting one was played');
+    ok(ever.v === 5 + ETERNAL_GROWTH && ever.of.v === 5 && stackOf(gilt).find(x => x.s === 'eternal').v === 5, 'the everlasting card did not grow for the shift and the shift alone');
+    // it is a strike, of one kind or another: a shield or a rest that comes back every turn and grows would end the game
+    for (const k of kinds.filter(k => stampable(k, 'eternal'))) {
+      const sum = tally([c('def', 4), c(k, 5)]);
+      ok(sum.atk + sum.pierce + sum.counter > 0, `the everlasting card may be a "${k}", which is no strike`);
+    }
+    ok(stampable('atk', 'eternal') && !stampable('def', 'eternal') && !stampable('heal', 'eternal'), 'the everlasting card is printed on the wrong kinds');
+    ok(!isGold(weakest([sc('atk', 1, 'twice'), c('atk', 3), c('def', 4)])), 'a bot writes off its gold card');
   }
   console.log(`stamped prizes per 100 cards, by shift: ${[...Array(SHIFTS - 1).keys()].map(i => Math.round((stampAt[i + 1] ?? 0) / 18)).join(' ')}`);
   for (let stage = 3; stage < SHIFTS; stage++) ok((rareAt[stage] ?? 0) > (rareAt[stage - 1] ?? 0) * 0.8, `rare prizes do not get likelier towards stage ${stage}`);
@@ -529,7 +606,7 @@ for (const n of [9, 16, 17, 20, 21, 24, 27, 28, 30, 31, 36, 40, 41, 42, 43, 48, 
       ok(t('stamp.' + s).length + 2 <= WRAP, `${lang}: the name of the stamp "${s}" is too long`);
       for (const k of kinds.filter(k => stampable(k, s))) {
         const name = `${t('type.' + k)} 12 «${t('stamp.' + s)}»`;
-        for (const line of [t('say.prizeOpen', name), t('say.prizeStamp', name), t('say.prizeTaken', name), t('shop.toDeck', name), t('shop.scrapped', name, 30)]) {
+        for (const line of [t('say.prizeOpen', name), t('say.prizeStamp', name), t('say.prizeGold', name), t('say.prizeTaken', name), t('shop.toDeck', name), t('shop.scrapped', name, 30)]) {
           saidFits(lang, 'a line about a stamped card', line);
         }
         // the slips a stamped card is read from: beside a prize, and at the bottom of the hatch

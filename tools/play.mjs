@@ -27,7 +27,7 @@ const { RoomScene, PRIZE_SLIP, PRIZE_STUB, PRIZE_HELD, ASK_SLIP, ASK_STUB, DECK_
 const { mat4 }     = await import('../src/math/m4.js');
 const { handPose, heldPose, gridLayout, CARD_W, CARD_H, HAND } = await import('../src/game/CardMesh.js');
 const { LOOK_HOLD } = await import('../src/input/Pointer.js');
-const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES, STAMPS, LINK_BONUS, NAMED_BONUS } = await import('../src/game/Rules.js');
+const { starterDeck, SHIFTS, PRIZES, DOORS, TYPES, STAMPS, LINK_BONUS, NAMED_BONUS, TABLE, ACCEPT_AT, ETERNAL_GROWTH, GOLD_PRICE } = await import('../src/game/Rules.js');
 const { LOOKS }    = await import('../src/game/Looks.js');
 const { FontRu }   = await import('../src/gfx/FontRu.js');
 const { Tip, tipOf } = await import('../src/gfx/Tip.js');
@@ -696,6 +696,143 @@ try {
       ok(!!link, 'no link card in a hand of 5 out of a stack of 6 with 2 of them');
     }
     console.log('stamped cards: the named ones came first, a rush card went down third, a rest that served grew to 6, piecework paid, a link passed +2 on');
+  }
+
+  // ── 7b. gold cards: at the table, in a prize, under the counter ──────────
+  {
+    const coupons = g => Number(g.status().match(new RegExp(ru['status.talons'].replace('{0}', '(\\d+)')))?.[1] ?? NaN);
+    const hand = g => {
+      const out = g.held().map(node => { g.hover(g.onCard(node)); g.step(0.1); const p = g.tip(); return { node, title: p?.title ?? '', num: p?.num, stamp: p?.stamp?.name ?? '', tip: p }; });
+      g.away(); g.step(0.5);
+      return out;
+    };
+    const lit = g => [0, 1, 2, 3].filter(k => g.s3.node(`play_mark_${k}`).tint[0] > 0.9).length;
+    const GOLD = Object.fromEntries(Object.keys(STAMPS).filter(k => STAMPS[k].gold).map(k => [k, ru['stamp.' + k]]));
+    const sig = cards => cards.map(c => `${c.title} ${c.num} ${c.stamp}`).sort().join(', ');
+    /** What the tag of the stack says: the cards left on it, and the cards played and gone. */
+    const stack = g => { g.hover(g.at('deck')); g.step(0.2); const m = (g.tip()?.text ?? '').match(/(\d+)\D+(\d+)/); g.away(); g.step(0.3); return m ? [Number(m[1]), Number(m[2])] : []; };
+
+    // a card in duplicate: gold to look at — its tag too — and worth twice its number when it is played
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'atk6.twice,def3' });
+      g.step(3);
+      const cards = hand(g), gold = cards.filter(c => c.stamp === GOLD.twice), plain = cards.filter(c => !c.stamp);
+      ok(cards.length === 4 && gold.length === 2 && gold.every(c => c.title === ru['type.atk'] && c.num === 6), `the deck of four is not all in the hand (${sig(cards)})`);
+      ok(gold.every(c => c.tip.gold && c.node.sheen) && plain.every(c => !c.tip.gold && !c.node.sheen), 'gold cards and plain ones are not told apart: the tag and the gleam');
+      ok(gold[0]?.tip.stamp.text === ru['stamp.twice.text'] && gold[0].tip.stamp.mark.length === 5, `the tag of a gold card does not say what it does (${JSON.stringify(gold[0]?.tip.stamp)})`);
+      g.click(g.onCard(gold[0].node));
+      ok(g.texts().includes('+6'), `a strike of 6 in duplicate on the table does not show its +6 (${g.texts().filter(x => /^[+=]/.test(x))})`);
+      g.click(g.at('btn_start'), 0.2);
+      let word = false;
+      for (let k = 0; k < 16; k++) { g.step(0.25); word ||= g.texts().includes(ru['fire.hit'].replace('{0}', 12)); }
+      ok(word, 'a strike of 6 in duplicate did not strike for 12');
+    }
+
+    // the everlasting card is back in the hand the turn after it is played: it never leaves the stack
+    {
+      let g, cards;
+      for (let k = 0; k < 8; k++) {
+        g = open({ foeHp: 99, hp: 99, deck: 'atk5.eternal,def4,def3,heal4' });
+        g.step(3);
+        cards = hand(g);
+        if (cards.some(c => c.stamp === GOLD.eternal)) break;
+      }
+      ok(cards.some(c => c.stamp === GOLD.eternal), 'eight shuffles, and never an everlasting card in the first hand');
+      const ever = list => list.filter(c => c.stamp === GOLD.eternal), rest = list => sig(list.filter(c => c.stamp !== GOLD.eternal));
+      const sum = list => ever(list).reduce((a, c) => a + c.num, 0);
+      const first = rest(cards), had = ever(cards).length, [left] = stack(g);
+      ok(ever(cards).every(c => c.num === 5 && c.title === ru['type.atk']), `an everlasting strike of 5 begins the shift as ${ever(cards).map(c => c.title + ' ' + c.num)}`);
+      for (let turn = 1; turn <= 3; turn++) {
+        g.click(g.onCard(ever(hand(g))[0].node));
+        g.click(g.at('btn_start'), 0.2);
+        let note = false;
+        for (let k = 0; k < 36; k++) { g.step(0.25); note ||= g.texts().includes(ru['note.eternal'].replace('{0}', ETERNAL_GROWTH)); }
+        const now = hand(g), [pile, gone] = stack(g);
+        ok(rest(now) === first && ever(now).length === had, `turn ${turn}: the everlasting strike was played and the hand is ${sig(now)}; the rest of it was ${first}`);
+        ok(sum(now) === 5 * had + ETERNAL_GROWTH * turn && note, `turn ${turn}: the everlasting strikes in the hand come to ${sum(now)}, not ${5 * had + ETERNAL_GROWTH * turn}${note ? '' : '; and nothing said so'}`);
+        ok(pile === left && gone === 0, `turn ${turn}: the stack holds ${pile} and ${gone} are gone; it held ${left}`);
+      }
+      // a plain card does leave
+      g.click(g.onCard(hand(g).find(c => !c.stamp).node));
+      g.click(g.at('btn_start'), 0.2);
+      g.step(9);
+      const [pile, gone] = stack(g);
+      ok(pile === left - 1 && gone === 1, `a plain card played: the stack holds ${pile} of ${left}, ${gone} gone`);
+    }
+
+    // the five-year plan: every place on the table is lit, the plan goes down on top of a full turn, a card
+    // more goes down after it — and taking the plan back takes back what it let in
+    {
+      const g = open({ foeHp: 99, hp: 99, deck: 'heal5.plan,atk4,def3' });     // six cards, five in the hand: a plan is always among them
+      g.step(3);
+      const plain = () => hand(g).filter(c => !c.stamp), plan = () => hand(g).find(c => c.stamp === GOLD.plan);
+      ok(!!plan() && lit(g) === TABLE, `${lit(g)} places are lit with the plan in the hand`);
+      g.click(g.onCard(plain()[0].node)); g.click(g.onCard(plain()[0].node));
+      g.click(g.onCard(plain()[0].node), 0.2);
+      ok(g.placed().length === 2 && g.said() === ru['say.maxCards'].replace('{0}', 2), `a third plain card before the plan: ${g.placed().length} on the table, said "${g.said()}"`);
+      g.step(0.5);
+      g.click(g.onCard(plan().node));
+      ok(g.placed().length === 3, `the plan on top of two cards: ${g.placed().length} on the table`);
+      g.click(g.onCard(plain()[0].node));
+      ok(g.placed().length === TABLE, `a card after the plan: ${g.placed().length} on the table`);
+      if (g.held().length) {
+        g.click(g.onCard(g.held()[0]), 0.2);
+        ok(g.placed().length === TABLE && g.said() === ru['say.tableFull'].replace('{0}', TABLE), `a fifth card: ${g.placed().length} on the table, said "${g.said()}"`);
+        g.step(0.5);
+      }
+      g.click(g.onCard(g.placed()[2], 7.5, 10.5)); g.away(); g.step(0.5);          // the plan was the third to go down
+      ok(g.placed().length === 2 && g.held().length === 3, `the plan taken back: ${g.placed().length} on the table, ${g.held().length} in the hand`);
+      g.click(g.onCard(plan().node)); g.click(g.onCard(plain()[0].node));
+      g.click(g.at('btn_start'), 0.2);
+      g.step(9);
+      ok(g.held().length === 5 && !g.placed().length, `after a turn of four cards: ${g.held().length} in the hand, ${g.placed().length} on the table`);
+    }
+
+    // the act of acceptance: a machine left with next to nothing is written off — and one with a little more is not
+    for (const [foeHp, won] of [[ACCEPT_AT, true], [ACCEPT_AT + 1, false]]) {
+      const g = open({ foeHp, hp: 99, deck: 'def4.accept,heal4' });              // nothing in this deck can hurt the machine
+      g.step(3);
+      g.click(g.onCard(hand(g).find(c => c.stamp === GOLD.accept).node));
+      g.click(g.at('btn_start'), 0.2);
+      let note = false;
+      for (let k = 0; k < 40; k++) { g.step(0.25); note ||= g.texts().includes(ru['note.accept']); }
+      ok(note === won && (g.prizes().length === PRIZES) === won, `a machine on ${foeHp}: the act ${note ? 'was' : 'was not'} signed, ${g.prizes().length} prizes on the tray`);
+      if (!won) ok(g.held().length === 4, `the shift goes on with ${g.held().length} cards in the hand`);
+    }
+
+    // a gold prize cannot be told from its back; picked, it is named for what it is, on gold paper
+    {
+      const g = open({ prize: true, shift: 5, gold: true });
+      g.step(1.5);
+      const prizes = g.prizes();
+      g.hover(g.onCard(prizes[0], 7.5, 10.5));
+      g.step(0.3);
+      ok(g.hint() === ru['hint.prize'] && prizes.every(n => !n.sheen), 'a gold card can be told from its back');
+      const mine = g.pick(prizes[1]), tip = g.tip();
+      if (tip?.gold) {
+        ok(g.said().startsWith(ru['say.prizeGold'].split('{')[0]) && g.said().includes(tip.stamp.name), `"${g.said()}" for a gold ${tip.title} «${tip.stamp.name}»`);
+        ok(!!mine?.sheen && Object.values(GOLD).includes(tip.stamp.name), 'the gold card held up has no gleam, or no name');
+      } else ok(tip?.rare, `with ?gold a prize that can be gold is not: ${tip?.title}`);
+      g.keep();
+      g.step(4);
+      ok(g.s3.nodesWith('offer_').filter(n => n.visible).length === 4, 'the hatch did not open after a gold prize');
+    }
+
+    // under the counter: the supply manager says so, the card costs what a gold card costs, and it can be bought
+    {
+      const g = open({ shop: true, shift: 5, gold: true });
+      g.step(3);
+      ok(g.said() === ru['shop.gold'], `with a gold card on the shelf the supply manager says "${g.said()}"`);
+      const shelf = g.s3.nodesWith('offer_').filter(n => n.visible), found = [];
+      for (const n of shelf) { g.hover(g.at(n.name)); g.step(0.2); if (g.tip()?.gold) found.push({ n, tip: g.tip() }); }
+      ok(found.length === 1 && !!found[0].n.sheen, `${found.length} gold cards on the shelf`);
+      const had = coupons(g);
+      g.hover(g.at(found[0].n.name)); g.step(0.2);
+      g.click(g.at(found[0].n.name), 0.4);
+      const paid = had - coupons(g);
+      ok(paid >= 2 + GOLD_PRICE && paid <= had && g.said().includes(found[0].tip.stamp.name), `a gold card bought for ${paid} of ${had} coupons; said "${g.said()}"`);
+    }
+    console.log(`gold cards: a strike in duplicate struck for 12, the everlasting strike came back three turns running, stronger each time, the plan took four cards, the act was signed at ${ACCEPT_AT} and not at ${ACCEPT_AT + 1}; one was picked as a prize and one bought`);
   }
 
   // ── 8. the order, a finger, and what the tags explain ───────────────────
